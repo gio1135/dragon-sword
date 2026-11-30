@@ -1,6 +1,9 @@
 import { world, system } from '@minecraft/server';
 import { Settings, PlayerData } from './classes/data_model.js';
 import { DS } from '../../core/ds.js';
+import { FeatureFlags } from '../../core/feature_flags.js';
+
+const SYNC_CHUNK_SIZE = 1500;
 
 class ClaimManagerClass {
   constructor() {
@@ -8,6 +11,7 @@ class ClaimManagerClass {
     this.settings = new Settings();
     this.isLoaded = false;
     this.spatialCache = new Map();
+    this.syncSeq = 0;
 
     this.init();
   }
@@ -35,11 +39,90 @@ class ClaimManagerClass {
     }
   }
 
+  serializeClaimsForSync() {
+    if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.LAND_CLAIMS)) {
+      return '[]';
+    }
+    const owners = [];
+    for (const pd of this.database) {
+      if (!pd || !Array.isArray(pd.claims) || pd.claims.length === 0) continue;
+      const ownerPerms = {};
+      for (const pp of pd.playerPermissionsList || []) {
+        if (!pp?.id) continue;
+        ownerPerms[pp.id] = {
+          vc: pp.get('viewContainers') ? 1 : 0,
+          pb: pp.get('allowPlacingBuilds') ? 1 : 0,
+        };
+      }
+      const claims = [];
+      for (const c of pd.claims) {
+        if (!c || !c.start || !c.end) continue;
+        const cp = {};
+        for (const pp of c.playerPermissionsList || []) {
+          if (!pp?.id) continue;
+          cp[pp.id] = {
+            vc: pp.get('viewContainers') ? 1 : 0,
+            pb: pp.get('allowPlacingBuilds') ? 1 : 0,
+          };
+        }
+        claims.push({
+          s: [c.start.x, c.start.z],
+          e: [c.end.x, c.end.z],
+          vc: c.permissions.get('viewContainers') ? 1 : 0,
+          pb: c.permissions.get('allowPlacingBuilds') ? 1 : 0,
+          pl: cp,
+        });
+      }
+      if (claims.length > 0) {
+        owners.push({
+          id: pd.id,
+          n: pd.name,
+          pl: ownerPerms,
+          c: claims,
+        });
+      }
+    }
+    return JSON.stringify(owners);
+  }
+
+  broadcastSync() {
+    if (!this.isLoaded) return;
+    try {
+      const payload = this.serializeClaimsForSync();
+      const total = Math.max(1, Math.ceil(payload.length / SYNC_CHUNK_SIZE));
+      this.syncSeq = (this.syncSeq + 1) % 1000000;
+      for (let i = 0; i < total; i++) {
+        const chunk = payload.slice(i * SYNC_CHUNK_SIZE, (i + 1) * SYNC_CHUNK_SIZE);
+        system.sendScriptEvent(
+          '32k:claims_sync',
+          `${this.syncSeq}|${i}|${total}|${chunk}`,
+        );
+      }
+    } catch (e) {
+      DS.log('Error broadcasting claims sync: ' + e);
+    }
+  }
+
   init() {
+    system.afterEvents.scriptEventReceive.subscribe(
+      ({ id }) => {
+        if (id !== '32k:claims_request') return;
+        system.run(() => {
+          if (this.isLoaded) this.broadcastSync();
+        });
+      },
+      { namespaces: ['32k'] },
+    );
+
+    DS.events.on('32k:claims_sync', () => {
+      if (this.isLoaded) this.broadcastSync();
+    });
+
     const load = () => {
       if (this.isLoaded) return;
       this.load();
       this.isLoaded = true;
+      this.broadcastSync();
 
       system.runInterval(() => this.save(), 1200);
     };
@@ -104,6 +187,7 @@ class ClaimManagerClass {
       for (const pd of this.database) {
         world.setDynamicProperty(`db.${pd.id}`, JSON.stringify(pd));
       }
+      this.broadcastSync();
     } catch (e) {
       DS.log('Error saving claims: ' + e);
     }
@@ -150,6 +234,7 @@ class ClaimManagerClass {
     this.database = this.database.filter((p) => p.id !== id);
     world.setDynamicProperty(`db.${id}`, undefined);
     this.rebuildCache();
+    this.broadcastSync();
   }
 
   getClaimsAt(location) {
@@ -174,7 +259,7 @@ export const ClaimManager = new ClaimManagerClass();
 
 DS.claims = {
   hasPermission: (location, player, permissionKey) => {
-    if (!DS.config?.features?.land_claims && !ClaimManager.isLoaded) return true; // Fail open if claims aren't loaded or enabled
+    if (!DS.config?.features?.land_claims && !ClaimManager.isLoaded) return true;
     const claims = ClaimManager.getClaimsAt(location);
     if (claims.length === 0) return true;
     for (const claim of claims) {

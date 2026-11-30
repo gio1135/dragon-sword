@@ -3,11 +3,9 @@ import {
   system,
   ItemStack,
   EquipmentSlot,
-  GameMode,
-  CommandPermissionLevel,
-  CustomCommandStatus,
-  CustomCommandParamType
+  GameMode
 } from '@minecraft/server';
+import { DS } from '../../core/ds.js';
 import { mobXpTable, DEFAULT_XP, EQUIPMENT_BONUS, BABY_ZOMBIE_XP, XP_PER_ORB, rollXp } from './xpTable.js';
 import { rollMissingLoot } from './lootSimulator.js';
 
@@ -45,62 +43,30 @@ const EQUIPMENT_SLOTS = [
 export function initTridentTracker() {
   world.afterEvents.entitySpawn.subscribe(onTridentSpawn);
   world.afterEvents.entityDie.subscribe(onEntityDie);
+}
 
-  system.beforeEvents.startup.subscribe(({ customCommandRegistry }) => {
-    customCommandRegistry.registerCommand(
-      {
-        name: '32k:otk_toggle',
-        description: 'Enable or disable offline trident killer',
-        permissionLevel: CommandPermissionLevel.GameDirectors
-      },
-      () => {
-        system.run(toggleEnabled);
-        return { status: CustomCommandStatus.Success };
-      }
-    );
-    customCommandRegistry.registerCommand(
-      {
-        name: '32k:otk_debug',
-        description: "Show offline trident killer's extra drops in chat",
-        permissionLevel: CommandPermissionLevel.GameDirectors
-      },
-      () => {
-        system.run(toggleDebug);
-        return { status: CustomCommandStatus.Success };
-      }
-    );
-    customCommandRegistry.registerCommand(
-      {
-        name: '32k:otk_range',
-        description: 'Set how close a player must be to the trident to lend it their looting',
-        permissionLevel: CommandPermissionLevel.GameDirectors,
-        optionalParameters: [{ name: 'blocks', type: CustomCommandParamType.Integer }]
-      },
-      (origin, blocks) => {
-        if (blocks === undefined) {
-          return { status: CustomCommandStatus.Success, message: `${PREFIX} Looting range is §f${getLooterRange()}§7 blocks` };
-        }
-        if (blocks < MIN_LOOTER_RANGE || blocks > MAX_LOOTER_RANGE) {
-          return {
-            status: CustomCommandStatus.Failure,
-            message: `Range must be between ${MIN_LOOTER_RANGE} and ${MAX_LOOTER_RANGE} blocks`
-          };
-        }
-        system.run(() => setLooterRange(blocks));
-        return { status: CustomCommandStatus.Success };
-      }
-    );
-  });
+export async function openOfflineTridentKillerMenu(player) {
+  if (!player?.isValid || player.commandPermissionLevel < 1) return;
 
-  system.afterEvents.scriptEventReceive.subscribe((event) => {
-    if (event.sourceEntity?.typeId !== 'minecraft:player') return;
-    if (event.id === '32k:otk_toggle' || event.id === 'otk:toggle') toggleEnabled();
-    if (event.id === '32k:otk_debug' || event.id === 'otk:debug') toggleDebug();
-    if (event.id === '32k:otk_range' || event.id === 'otk:range') {
-      const blocks = Number.parseInt(event.message, 10);
-      if (blocks >= MIN_LOOTER_RANGE && blocks <= MAX_LOOTER_RANGE) setLooterRange(blocks);
-    }
-  });
+  const res = await DS.ui
+    .modal('Offline trident killer')
+    .toggle('Enable offline trident killer', isEnabled())
+    .toggle('Show extra drops in chat', isDebug())
+    .slider('Looting range (blocks)', MIN_LOOTER_RANGE, MAX_LOOTER_RANGE, 1, getLooterRange())
+    .submit()
+    .show(player);
+
+  if (res.canceled) {
+    DS.events.emit('32k:admin_open', { player });
+    return;
+  }
+
+  const [enabled, debug, range] = res.formValues;
+  world.setDynamicProperty(ENABLED_PROPERTY, Boolean(enabled));
+  world.setDynamicProperty(DEBUG_PROPERTY, Boolean(debug));
+  world.setDynamicProperty(RANGE_PROPERTY, Math.max(MIN_LOOTER_RANGE, Math.min(MAX_LOOTER_RANGE, Math.round(range))));
+  player.sendMessage(`${PREFIX} §aSettings updated`);
+  DS.events.emit('32k:admin_open', { player });
 }
 
 function isEnabled() {
@@ -113,23 +79,6 @@ function isDebug() {
 
 function getLooterRange() {
   return world.getDynamicProperty(RANGE_PROPERTY) ?? DEFAULT_LOOTER_RANGE;
-}
-
-function setLooterRange(blocks) {
-  world.setDynamicProperty(RANGE_PROPERTY, blocks);
-  world.sendMessage(`${PREFIX} Looting range set to §f${blocks}§7 blocks`);
-}
-
-function toggleEnabled() {
-  const enabled = !isEnabled();
-  world.setDynamicProperty(ENABLED_PROPERTY, enabled);
-  world.sendMessage(`${PREFIX} ${enabled ? '§aEnabled' : '§cDisabled'}`);
-}
-
-function toggleDebug() {
-  const debug = !isDebug();
-  world.setDynamicProperty(DEBUG_PROPERTY, debug);
-  world.sendMessage(`${PREFIX} Debug ${debug ? '§aon' : '§coff'}`);
 }
 
 function onTridentSpawn(event) {

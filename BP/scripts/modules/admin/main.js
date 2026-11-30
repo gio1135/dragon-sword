@@ -4,7 +4,7 @@ import { DimensionLock } from '../dimension_lock/main.js';
 import { ServerLock } from './server_lock.js';
 
 import { FeatureFlags } from '../../core/feature_flags.js';
-import { showAdminStatsMenu } from '../stats/ui/AdminStatsMenu.js';
+import { openOfflineTridentKillerMenu } from '../offline_trident_killer/main.js';
 import { MODULES } from '../../core/generated_registry.js';
 
 async function openFeatureTogglesUI(player) {
@@ -29,6 +29,7 @@ async function openFeatureTogglesUI(player) {
     FeatureFlags.setEnabled(toggles[i], res.formValues[i]);
   }
 
+  DS.events.emit('32k:claims_sync');
   player.sendMessage('§aFeature flags updated');
 }
 
@@ -123,14 +124,29 @@ function openAdminMenu(player) {
     }
   }
 
-  ui.button('Dimension management', () => {
-    openDimensionManagement(player);
+  ui.button('Offline trident killer', () => {
+    openOfflineTridentKillerMenu(player);
   })
+    .button('Dimension management', () => {
+      openDimensionManagement(player);
+    })
     .button('Feature toggles', () => {
       openFeatureTogglesUI(player);
     })
-    .button('Statistics', () => {
-      showAdminStatsMenu(player);
+    .button('Bedrock advancements', () => {
+      player.runCommand('scriptevent 32k:open_advancements_admin');
+    })
+    .button('Bedrock statistics', () => {
+      player.runCommand('scriptevent 32k:open_statistics_admin');
+    })
+    .button('Dynamic lights', () => {
+      player.runCommand('scriptevent 32k:open_dynamic_lights_admin');
+    })
+    .button('Holobuild', () => {
+      player.runCommand('scriptevent 32k:open_holobuild_admin');
+    })
+    .button('Jade', () => {
+      player.runCommand('scriptevent 32k:open_jade_admin');
     })
     .button('Villager news settings', () => {
       player.runCommand('scriptevent 32k:open_vn');

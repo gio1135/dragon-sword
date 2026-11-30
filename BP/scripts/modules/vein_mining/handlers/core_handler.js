@@ -1,11 +1,42 @@
 import { system, EquipmentSlot, GameMode } from '@minecraft/server';
 import { BreakBlockLogic } from './../mining_logic.js';
 import { CheckCanHarvest, GetBlockCategory } from './../requirements.js';
-import { IdToPos, DisplayActionBar } from './../utils.js';
+import { IdToPos, DisplayActionBar, GetPlayerFeetPos } from './../utils.js';
 import { highlightManager } from './../highlight.js';
 import { CheckModeActive, ValidateMining } from './validation_handler.js';
 import { HandleDurability } from './tool_handler.js';
 import { DS } from '../../../core/ds.js';
+
+const PENDING_STAT_BREAKS = new Map();
+let statFlushScheduled = false;
+
+function recordVeinMined(playerId, typeId) {
+  if (!playerId || !typeId) return;
+  let counts = PENDING_STAT_BREAKS.get(playerId);
+  if (!counts) {
+    counts = {};
+    PENDING_STAT_BREAKS.set(playerId, counts);
+  }
+  counts[typeId] = (counts[typeId] ?? 0) + 1;
+  if (!statFlushScheduled) {
+    statFlushScheduled = true;
+    system.run(flushVeinMinedStats);
+  }
+}
+
+function flushVeinMinedStats() {
+  statFlushScheduled = false;
+  if (PENDING_STAT_BREAKS.size === 0) return;
+  for (const [playerId, counts] of PENDING_STAT_BREAKS.entries()) {
+    try {
+      system.sendScriptEvent(
+        '32k:stats_block_break',
+        JSON.stringify({ playerId, counts }),
+      );
+    } catch {}
+  }
+  PENDING_STAT_BREAKS.clear();
+}
 
 export function RunChainBreak2(
   player,
@@ -153,8 +184,10 @@ export function ExecuteSingleBreak(player, blockList, targetTypeId, magnetPos) {
       lightEnt.remove();
     } catch (e) {}
 
+  const minedTypeId = block.typeId;
   if (player.getGameMode() === GameMode.creative) {
     player.dimension.setBlockType(currentBlockPos, 'minecraft:air');
+    recordVeinMined(player.id, minedTypeId);
   } else {
     const equipment = player.getComponent('minecraft:equippable');
     let currentTool = equipment?.getEquipment(EquipmentSlot.Mainhand);
@@ -174,14 +207,16 @@ export function ExecuteSingleBreak(player, blockList, targetTypeId, magnetPos) {
         return StopMining(player, session);
       }
 
+      const dropPos = GetPlayerFeetPos(player, magnetPos);
       BreakBlockLogic(
         player,
         player.dimension,
         currentBlockPos,
         block.typeId,
         currentTool,
-        magnetPos,
+        dropPos,
       );
+      recordVeinMined(player.id, minedTypeId);
 
       HandleDurability(player, currentTool, equipment);
 
@@ -190,14 +225,16 @@ export function ExecuteSingleBreak(player, blockList, targetTypeId, magnetPos) {
         return StopMining(player, session);
       }
     } else {
+      const dropPos = GetPlayerFeetPos(player, magnetPos);
       BreakBlockLogic(
         player,
         player.dimension,
         currentBlockPos,
         block.typeId,
         currentTool,
-        magnetPos,
+        dropPos,
       );
+      recordVeinMined(player.id, minedTypeId);
     }
   }
 }

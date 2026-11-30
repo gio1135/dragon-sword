@@ -77,3 +77,11 @@ export function HasItem(player, itemTypeId) {
   }
   return false;
 }
+
+export function GetPlayerFeetPos(player, fallback = null) {
+  if (player?.isValid) {
+    const loc = player.location;
+    return { x: loc.x, y: loc.y, z: loc.z };
+  }
+  return fallback;
+}
