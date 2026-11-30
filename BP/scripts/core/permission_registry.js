@@ -32,6 +32,7 @@ PermissionRegistry.register('allowPlacingBuilds', 'Allow placing builds', false)
 PermissionRegistry.register('useDoors', 'Allow doors and gates', true);
 PermissionRegistry.register('useSwitches', 'Allow toggle redstone', false);
 PermissionRegistry.register('openContainers', 'Allow opening containers', false);
+PermissionRegistry.register('viewContainers', 'Allow peeking containers', false);
 PermissionRegistry.register('useBeds', 'Allow using beds', false);
 PermissionRegistry.register('allowTnt', 'Allow TNT', false, true);
 PermissionRegistry.register('editSigns', 'Allow editing signs', false);
@@ -47,5 +48,5 @@ PermissionRegistry.register('allowAttackingPassiveMobs', 'Allow attacking passiv
 PermissionRegistry.register('allowAttackingHostileMobs', 'Allow attacking hostile mobs', true, true);
 PermissionRegistry.register('allowAttackingNeutralMobs', 'Allow attacking neutral mobs', false, true);
 PermissionRegistry.register('allowAttackingPets', 'Allow attacking pets', false, true);
-PermissionRegistry.register('allowAttackingUtilityEntities', 'Allow attacking utility entities', false, true);
+PermissionRegistry.register('allowAttackingUtilityEntities', 'Allow entities', false);
 PermissionRegistry.register('allowPlayerCombat', 'Allow PVP', false, true);

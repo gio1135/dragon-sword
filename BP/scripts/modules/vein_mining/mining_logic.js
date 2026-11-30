@@ -1,4 +1,5 @@
 import { ItemStack, system, world } from '@minecraft/server';
+import { GetPlayerFeetPos } from './utils.js';
 import {
   SILK_LIST,
   FORTUNE_LIST,
@@ -27,7 +28,7 @@ function destroyWithNoDrops(dimension, pos) {
   world.gameRules.doTileDrops = oldDrops;
 }
 
-function runFallbackDestroy(dimension, pos, targetPos) {
+function runFallbackDestroy(player, dimension, pos, targetPos) {
   system.run(() => {
     try {
       dimension.runCommand(
@@ -38,7 +39,7 @@ function runFallbackDestroy(dimension, pos, targetPos) {
     }
   });
   system.runTimeout(() => {
-    MagnetItems(dimension, pos, targetPos);
+    MagnetItems(dimension, pos, GetPlayerFeetPos(player, targetPos));
   }, 2);
 }
 
@@ -51,16 +52,17 @@ export function BreakBlockLogic(
   targetPos,
   settings,
 ) {
+  const dropPos = GetPlayerFeetPos(player, targetPos);
   if (settings?.passiveVeinFlow?.includes('farm'))
     if (TryReplant(dimension, pos, blockId, settings)) {
       system.runTimeout(() => {
-        MagnetItems(dimension, pos, targetPos);
+        MagnetItems(dimension, pos, GetPlayerFeetPos(player, dropPos));
       }, 2);
       return;
     }
 
   if (!tool || !player || !player.isValid) {
-    runFallbackDestroy(dimension, pos, targetPos);
+    runFallbackDestroy(player, dimension, pos, dropPos);
     return;
   }
 
@@ -73,7 +75,7 @@ export function BreakBlockLogic(
     tool.typeId === 'minecraft:shears' &&
     SHEARABLE_BLOCKS.includes(blockId)
   ) {
-    if (safeSpawnItem(dimension, blockId, 1, targetPos)) {
+    if (safeSpawnItem(dimension, blockId, 1, dropPos)) {
       dimension.setBlockType(pos, 'minecraft:air');
       return;
     }
@@ -81,7 +83,7 @@ export function BreakBlockLogic(
 
   const isLeaf = blockId.includes('leaves') || blockId.includes('_leaf');
   if (hasSilk && (SILK_LIST.includes(blockId) || isLeaf)) {
-    if (safeSpawnItem(dimension, blockId, 1, targetPos)) {
+    if (safeSpawnItem(dimension, blockId, 1, dropPos)) {
       destroyWithNoDrops(dimension, pos);
       return;
     }
@@ -108,7 +110,7 @@ export function BreakBlockLogic(
       count = Math.floor(Math.random() * (data.max - data.min + 1)) + data.min;
     }
 
-    if (safeSpawnItem(dimension, data.id, count, targetPos)) {
+    if (safeSpawnItem(dimension, data.id, count, dropPos)) {
       destroyWithNoDrops(dimension, pos);
       return;
     }
@@ -116,7 +118,7 @@ export function BreakBlockLogic(
 
   const isAutoDrop = AUTO_DROP_LIST.some((key) => blockId.includes(key));
   if (isAutoDrop) {
-    if (safeSpawnItem(dimension, blockId, 1, targetPos)) {
+    if (safeSpawnItem(dimension, blockId, 1, dropPos)) {
       destroyWithNoDrops(dimension, pos);
       return;
     }
@@ -128,12 +130,12 @@ export function BreakBlockLogic(
   ) {
     dimension.setBlockType(pos, 'minecraft:water');
     system.runTimeout(() => {
-      MagnetItems(dimension, pos, targetPos);
+      MagnetItems(dimension, pos, GetPlayerFeetPos(player, dropPos));
     }, 2);
     return;
   }
 
-  runFallbackDestroy(dimension, pos, targetPos);
+  runFallbackDestroy(player, dimension, pos, dropPos);
 }
 
 export function HandleSafeTunnel(player, pos, settings) {
@@ -240,7 +242,7 @@ function spawnCropLoot(dim, blockId, pos) {
   }
 }
 
-function MagnetItems(dim, pos, targetPos) {
+export function MagnetItems(dim, pos, targetPos) {
   try {
     const items = dim.getEntities({
       type: 'minecraft:item',

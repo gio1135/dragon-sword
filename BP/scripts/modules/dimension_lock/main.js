@@ -1,4 +1,4 @@
-import { world, system } from '@minecraft/server';
+import { world, system, BlockVolume } from '@minecraft/server';
 import { DS } from '../../core/ds.js';
 import { Utils } from '../../core/utils.js';
 import { Lang } from '../../lang/Lang.js';
@@ -110,28 +110,30 @@ system.runInterval(() => {
 
   if (!netherLocked && !endLocked) return;
 
+  const includeTypes = [];
+  if (netherLocked) includeTypes.push('minecraft:portal');
+  if (endLocked) includeTypes.push('minecraft:end_portal');
+
   for (const player of world.getAllPlayers()) {
     const dim = player.dimension;
-    const { x: px, y: py, z: pz } = player.location;
-    const rad = 4;
+    const { min, max } = dim.heightRange;
+    const px = Math.floor(player.location.x);
+    const py = Math.floor(player.location.y);
+    const pz = Math.floor(player.location.z);
+    const bottom = Math.max(min, py - 2);
+    const top = Math.min(max - 1, py + 4);
+    if (bottom > top) continue;
 
-    for (let x = -rad; x <= rad; x++) {
-      for (let y = -2; y <= 4; y++) {
-        for (let z = -rad; z <= rad; z++) {
-          try {
-            const block = dim.getBlock({ x: px + x, y: py + y, z: pz + z });
-            if (!block) continue;
-
-            if (netherLocked && block.typeId === 'minecraft:portal') {
-              block.setType('minecraft:air');
-            }
-            if (endLocked && block.typeId === 'minecraft:end_portal') {
-              block.setType('minecraft:air');
-            }
-          } catch (e) {}
+    try {
+      const volume = new BlockVolume({ x: px - 4, y: bottom, z: pz - 4 }, { x: px + 4, y: top, z: pz + 4 });
+      const blocks = dim.getBlocks(volume, { includeTypes }, true);
+      for (const loc of blocks.getBlockLocationIterator()) {
+        const block = dim.getBlock(loc);
+        if (block) {
+          block.setType('minecraft:air');
         }
       }
-    }
+    } catch (e) {}
   }
 }, 30);
 

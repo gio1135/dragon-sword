@@ -139,21 +139,10 @@ system.runInterval(() => {
 
     if (player.hasTag('debug_claims')) claimShovelOut = true;
 
+    if (!claimShovelOut && !playerData.showClaimParticles) continue;
+
     ClaimManager.runInAllClaims((claim) => {
       if (!claim || !claim.start || !claim.end) return;
-
-      const shouldRenderLocal = claimShovelOut || player.hasTag('debug_claims') || (playerData && playerData.showClaimParticles);
-      if (!shouldRenderLocal) return;
-
-      const claimCenter = {
-        x: (claim.start.x + claim.end.x) / 2,
-        z: (claim.start.z + claim.end.z) / 2,
-      };
-
-      const distSquared =
-        Math.pow(pLoc.x - claimCenter.x, 2) +
-        Math.pow(pLoc.z - claimCenter.z, 2);
-      if (distSquared > 4096) return;
 
       showClaimParticles(player, claim, pLoc, claimShovelOut);
     });
@@ -168,7 +157,6 @@ function showClaimParticles(player, claim, pLoc, claimShovelOut) {
     ClaimManager.database,
   );
 
-  const isClose = claim.isOverlap(pLoc, pLoc, 24);
   const playerData = ClaimManager.getOrCreatePlayer(player);
   let shouldRender = false;
   const debug = player.hasTag('debug_claims');
@@ -209,22 +197,13 @@ function renderClaimBox(player, minX, minZ, maxX, maxZ, pLoc, particleType) {
   const density = 2.0;
 
   const spawnLine = (x1, z1, x2, z2, y) => {
-    const midX = (x1 + x2) / 2;
-    const midZ = (z1 + z2) / 2;
     const len = Math.sqrt(Math.pow(x2 - x1, 2) + Math.pow(z2 - z1, 2));
-    const distToLine = Math.sqrt(
-      Math.pow(midX - pLoc.x, 2) + Math.pow(midZ - pLoc.z, 2),
-    );
-
-    if (distToLine > 32 + len / 2) return;
 
     const steps = Math.ceil(len / density);
     for (let i = 0; i <= steps; i++) {
       const t = steps > 0 ? i / steps : 0;
       const x = x1 + (x2 - x1) * t;
       const z = z1 + (z2 - z1) * t;
-
-      if (Math.abs(x - pLoc.x) + Math.abs(z - pLoc.z) > 32) continue;
 
       try {
         player.spawnParticle(particleType, { x: x + 0.5, y: y, z: z + 0.5 });
@@ -233,9 +212,6 @@ function renderClaimBox(player, minX, minZ, maxX, maxZ, pLoc, particleType) {
   };
 
   const spawnVerticalLine = (x, z, bottomY, topY) => {
-    const dist = Math.sqrt(Math.pow(x - pLoc.x, 2) + Math.pow(z - pLoc.z, 2));
-    if (dist > 32) return;
-
     const height = topY - bottomY;
     const steps = Math.ceil(height / density);
     for (let i = 0; i <= steps; i++) {

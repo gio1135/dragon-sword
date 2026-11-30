@@ -1,78 +1,106 @@
 import { system, world, Difficulty } from '@minecraft/server';
 
-system.runInterval(() => {
-  const dimensions = ['overworld', 'nether', 'the_end'];
-  for (const dimId of dimensions) {
-    const dimension = world.getDimension(dimId);
-    const skeletons = dimension.getEntities({ families: ['skeleton'] });
+const activeStrafingSkeletons = new Set();
+let syncCounter = 0;
 
-    for (const entity of skeletons) {
-      if (!entity.isValid) continue;
-
-      const strafeDirection = entity.getDynamicProperty('32k:strafe_direction');
-      if (strafeDirection !== undefined) {
-        const strafeTime = entity.getDynamicProperty('32k:strafe_time');
-        if (typeof strafeTime === 'number' && strafeTime >= 0) {
-          entity.setDynamicProperty('32k:strafe_time', strafeTime - 1);
-          if (strafeTime - 1 < 0) {
-            entity.isSneaking = false;
-            entity.setDynamicProperty('32k:strafe_direction', undefined);
-          }
-        }
-
-        const ridingComp = entity.getComponent('minecraft:riding');
-        const controller = ridingComp?.entityRidingOn ?? entity;
-        if (!controller.isValid) continue;
-
-        const typeFamily = controller.getComponent('minecraft:type_family');
-        if (controller.isOnGround && !typeFamily?.hasTypeFamily('inanimate')) {
-          let distancing = 1;
-          const attackRange = entity.getDynamicProperty('32k:ranged_attack_radius') ?? 15;
-          const viewEntities = entity.getEntitiesFromViewDirection({
-            excludeTypes: ['minecraft:arrow'],
-            maxDistance: attackRange
-          });
-
-          for (const entry of viewEntities) {
-            if (entry.entity.id !== entity.id && entry.entity.id !== controller.id && entry.distance < attackRange * 0.5) {
-              distancing = -1;
-              break;
-            }
-          }
-
-          const currentStrafeDir = entity.getDynamicProperty('32k:strafe_direction') ?? 0;
-          const strafeDirRadians = (controller.getRotation().y + currentStrafeDir * (90 - distancing * 45) + 90) * (Math.PI / 180);
-          const movementComp = controller.getComponent('minecraft:movement');
-          let moveSpeed = (movementComp?.currentValue ?? 0.25) * (controller.id !== entity.id ? 0.3 : 0.15);
-
-          try {
-            const blockBelow = world.getDimension(entity.dimension.id).getBlockBelow(controller.location, {
-              includeLiquidBlocks: false,
-              includePassableBlocks: false
-            });
-            if (blockBelow) {
-              const stepped = blockBelow.typeId;
-              if (
-                stepped === 'minecraft:ice' ||
-                stepped === 'minecraft:packed_ice' ||
-                stepped === 'minecraft:blue_ice' ||
-                stepped === 'minecraft:frosted_ice' ||
-                stepped === 'minecraft:brittle_ice'
-              ) {
-                moveSpeed = moveSpeed * 0.3;
-              }
-            }
-          } catch (e) {}
-
-          try {
-            controller.applyImpulse({
-              x: Math.cos(strafeDirRadians) * moveSpeed,
-              y: 0,
-              z: Math.sin(strafeDirRadians) * moveSpeed
-            });
-          } catch (e) {}
+function syncStrafingSkeletons() {
+  const populatedDims = new Set();
+  for (const player of world.getAllPlayers()) {
+    if (player.isValid) populatedDims.add(player.dimension.id);
+  }
+  for (const dimId of populatedDims) {
+    try {
+      const skeletons = world.getDimension(dimId).getEntities({ families: ['skeleton'] });
+      for (const entity of skeletons) {
+        if (!entity.isValid) continue;
+        if (entity.getDynamicProperty('32k:strafe_direction') !== undefined) {
+          activeStrafingSkeletons.add(entity);
         }
       }
+    } catch {}
+  }
+}
+
+system.runInterval(() => {
+  syncCounter = (syncCounter + 1) % 20;
+  if (syncCounter === 0) {
+    syncStrafingSkeletons();
+  }
+
+  for (const entity of activeStrafingSkeletons) {
+    if (!entity.isValid) {
+      activeStrafingSkeletons.delete(entity);
+      continue;
+    }
+
+    const strafeDirection = entity.getDynamicProperty('32k:strafe_direction');
+    if (strafeDirection === undefined) {
+      activeStrafingSkeletons.delete(entity);
+      continue;
+    }
+
+    const strafeTime = entity.getDynamicProperty('32k:strafe_time');
+    if (typeof strafeTime === 'number' && strafeTime >= 0) {
+      entity.setDynamicProperty('32k:strafe_time', strafeTime - 1);
+      if (strafeTime - 1 < 0) {
+        entity.isSneaking = false;
+        entity.setDynamicProperty('32k:strafe_direction', undefined);
+        activeStrafingSkeletons.delete(entity);
+        continue;
+      }
+    }
+
+    const ridingComp = entity.getComponent('minecraft:riding');
+    const controller = ridingComp?.entityRidingOn ?? entity;
+    if (!controller.isValid) continue;
+
+    const typeFamily = controller.getComponent('minecraft:type_family');
+    if (controller.isOnGround && !typeFamily?.hasTypeFamily('inanimate')) {
+      let distancing = 1;
+      const attackRange = entity.getDynamicProperty('32k:ranged_attack_radius') ?? 15;
+      const viewEntities = entity.getEntitiesFromViewDirection({
+        excludeTypes: ['minecraft:arrow'],
+        maxDistance: attackRange
+      });
+
+      for (const entry of viewEntities) {
+        if (entry.entity.id !== entity.id && entry.entity.id !== controller.id && entry.distance < attackRange * 0.5) {
+          distancing = -1;
+          break;
+        }
+      }
+
+      const currentStrafeDir = entity.getDynamicProperty('32k:strafe_direction') ?? 0;
+      const strafeDirRadians = (controller.getRotation().y + currentStrafeDir * (90 - distancing * 45) + 90) * (Math.PI / 180);
+      const movementComp = controller.getComponent('minecraft:movement');
+      let moveSpeed = (movementComp?.currentValue ?? 0.25) * (controller.id !== entity.id ? 0.3 : 0.15);
+
+      try {
+        const blockBelow = world.getDimension(entity.dimension.id).getBlockBelow(controller.location, {
+          includeLiquidBlocks: false,
+          includePassableBlocks: false
+        });
+        if (blockBelow) {
+          const stepped = blockBelow.typeId;
+          if (
+            stepped === 'minecraft:ice' ||
+            stepped === 'minecraft:packed_ice' ||
+            stepped === 'minecraft:blue_ice' ||
+            stepped === 'minecraft:frosted_ice' ||
+            stepped === 'minecraft:brittle_ice'
+          ) {
+            moveSpeed = moveSpeed * 0.3;
+          }
+        }
+      } catch {}
+
+      try {
+        controller.applyImpulse({
+          x: Math.cos(strafeDirRadians) * moveSpeed,
+          y: 0,
+          z: Math.sin(strafeDirRadians) * moveSpeed
+        });
+      } catch {}
     }
   }
 }, 1);
@@ -91,7 +119,7 @@ world.afterEvents.entitySpawn.subscribe((entityEvent) => {
     if (shooter.typeId === 'minecraft:wither_skeleton') {
       try {
         shot.setOnFire(1000);
-      } catch (e) {}
+      } catch {}
     }
 
     let ogVelocity = shot.getVelocity();
@@ -106,12 +134,12 @@ world.afterEvents.entitySpawn.subscribe((entityEvent) => {
         z: shooter.getHeadLocation().z + ogVelocity.z
       });
       shot.applyImpulse(ogVelocity);
-    } catch (e) {}
+    } catch {}
 
     shooter.isSneaking = true;
     try {
       shooter.runCommand('/playanimation @s animation.humanoid.base_pose none 0 "!query.is_sneaking" controller.animation.humanoid.sneaking');
-    } catch (e) {}
+    } catch {}
 
     let delay = 0;
     const attackRange = shooter.getDynamicProperty('32k:ranged_attack_radius') ?? 15;
@@ -126,7 +154,7 @@ world.afterEvents.entitySpawn.subscribe((entityEvent) => {
           break;
         }
       }
-    } catch (e) {}
+    } catch {}
 
     let attackIntervalMin = 3;
     let attackIntervalMax = 3;
@@ -142,12 +170,12 @@ world.afterEvents.entitySpawn.subscribe((entityEvent) => {
       if (controller.id !== shooter.id) {
         try {
           shooter.triggerEvent('minecraft:switch_to_hard_ranged');
-        } catch (e) {}
+        } catch {}
       }
     } else if (controller.id !== shooter.id) {
       try {
         shooter.triggerEvent('minecraft:switch_to_normal_ranged');
-      } catch (e) {}
+      } catch {}
     }
 
     attackIntervalMin = (shooter.getDynamicProperty('32k:ranged_attack_interval_min') ?? attackIntervalMin) * 20;
@@ -173,10 +201,11 @@ world.afterEvents.entitySpawn.subscribe((entityEvent) => {
       const current = shooter.getDynamicProperty('32k:strafe_direction') ?? 1;
       shooter.setDynamicProperty('32k:strafe_direction', current * -1);
     }
+    activeStrafingSkeletons.add(shooter);
   } else if (typeFamily?.hasTypeFamily('skeleton')) {
     try {
       shot.remove();
-    } catch (e) {}
+    } catch {}
     shooter.isSneaking = false;
   }
 });

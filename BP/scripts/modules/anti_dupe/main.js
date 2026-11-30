@@ -1,4 +1,4 @@
-import { world, system, ItemStack } from '@minecraft/server';
+import { world, system, ItemStack, BlockVolume } from '@minecraft/server';
 import { DS } from '../../core/ds.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
 
@@ -126,96 +126,103 @@ const SCAN_INTERVAL = 60;
 system.runInterval(() => {
   if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.ANTI_DUPE)) return;
   try {
+    const containerTypes = ['minecraft:hopper', 'minecraft:dispenser', 'minecraft:dropper'];
     for (const player of world.getAllPlayers()) {
+      if (!player.isValid) continue;
       const dim = player.dimension;
-      const { x: px, y: py, z: pz } = player.location;
-      const baseX = Math.floor(px);
-      const baseY = Math.floor(py);
-      const baseZ = Math.floor(pz);
+      try {
+        if (!dim.isChunkLoaded(player.location)) continue;
+      } catch {
+        continue;
+      }
+      const { min, max } = dim.heightRange;
+      const baseX = Math.floor(player.location.x);
+      const baseY = Math.floor(player.location.y);
+      const baseZ = Math.floor(player.location.z);
+      const bottom = Math.max(min, baseY - HOPPER_RADIUS);
+      const top = Math.min(max - 1, baseY + HOPPER_RADIUS);
+      if (bottom > top) continue;
 
-      for (let x = -HOPPER_RADIUS; x <= HOPPER_RADIUS; x++) {
-        for (let y = -HOPPER_RADIUS; y <= HOPPER_RADIUS; y++) {
-          for (let z = -HOPPER_RADIUS; z <= HOPPER_RADIUS; z++) {
-            try {
-              const block = dim.getBlock({
-                x: baseX + x,
-                y: baseY + y,
-                z: baseZ + z,
-              });
-              if (block) {
-                if (block.typeId === 'minecraft:hopper') {
-                  const inv = block.getComponent('minecraft:inventory');
-                  if (inv && inv.container) {
-                    const container = inv.container;
-                    for (let i = 0; i < container.size; i++) {
-                      const item = container.getItem(i);
-                      if (
-                        item &&
-                        (item.typeId.includes('bundle') ||
-                          item.typeId === 'minecraft:bundle')
-                      ) {
-                        DS.log(
-                          `Anti-dupe: Removing bundle from hopper at ${block.x},${block.y},${block.z} near ${player.name}`,
-                        );
+      const volume = new BlockVolume(
+        { x: baseX - HOPPER_RADIUS, y: bottom, z: baseZ - HOPPER_RADIUS },
+        { x: baseX + HOPPER_RADIUS, y: top, z: baseZ + HOPPER_RADIUS },
+      );
+      const list = dim.getBlocks(volume, { includeTypes: containerTypes }, true);
+
+      for (const loc of list.getBlockLocationIterator()) {
+        try {
+          const block = dim.getBlock(loc);
+          if (!block) continue;
+          if (block.typeId === 'minecraft:hopper') {
+            const inv = block.getComponent('minecraft:inventory');
+            if (inv && inv.container) {
+              const container = inv.container;
+              for (let i = 0; i < container.size; i++) {
+                const item = container.getItem(i);
+                if (
+                  item &&
+                  (item.typeId.includes('bundle') ||
+                    item.typeId === 'minecraft:bundle')
+                ) {
+                  DS.log(
+                    `Anti-dupe: Removing bundle from hopper at ${block.x},${block.y},${block.z} near ${player.name}`,
+                  );
+                  container.setItem(i, undefined);
+                }
+              }
+            }
+          } else if (
+            block.typeId === 'minecraft:dispenser' ||
+            block.typeId === 'minecraft:dropper'
+          ) {
+            const inv = block.getComponent('minecraft:inventory');
+            if (inv && inv.container) {
+              const container = inv.container;
+              const bundleSlots = [];
+              for (let i = 0; i < container.size; i++) {
+                const item = container.getItem(i);
+                if (
+                  item &&
+                  (item.typeId.includes('bundle') ||
+                    item.typeId === 'minecraft:bundle')
+                ) {
+                  bundleSlots.push(i);
+                }
+              }
+              if (bundleSlots.length > 0) {
+                const facing =
+                  block.permutation.getState('facing_direction');
+                const vec = getFacingDirectionVector(facing);
+                if (vec) {
+                  const adjBlock = dim.getBlock({
+                    x: block.x + vec.x,
+                    y: block.y + vec.y,
+                    z: block.z + vec.z,
+                  });
+                  if (
+                    adjBlock &&
+                    (adjBlock.typeId === 'minecraft:dispenser' ||
+                      adjBlock.typeId === 'minecraft:dropper')
+                  ) {
+                    const adjFacing =
+                      adjBlock.permutation.getState('facing_direction');
+                    if (isOppositeFacing(facing, adjFacing)) {
+                      DS.log(
+                        `Anti-dupe: Dispenser/Dropper dupe trap triggered near ${player.name}`,
+                      );
+                      for (const i of bundleSlots) {
                         container.setItem(i, undefined);
                       }
-                    }
-                  }
-                } else if (
-                  block.typeId === 'minecraft:dispenser' ||
-                  block.typeId === 'minecraft:dropper'
-                ) {
-                  const inv = block.getComponent('minecraft:inventory');
-                  if (inv && inv.container) {
-                    const container = inv.container;
-                    let bundleSlots = [];
-                    for (let i = 0; i < container.size; i++) {
-                      const item = container.getItem(i);
-                      if (
-                        item &&
-                        (item.typeId.includes('bundle') ||
-                          item.typeId === 'minecraft:bundle')
-                      ) {
-                        bundleSlots.push(i);
-                      }
-                    }
-                    if (bundleSlots.length > 0) {
-                      const facing =
-                        block.permutation.getState('facing_direction');
-                      const vec = getFacingDirectionVector(facing);
-                      if (vec) {
-                        const adjBlock = dim.getBlock({
-                          x: block.x + vec.x,
-                          y: block.y + vec.y,
-                          z: block.z + vec.z,
-                        });
-                        if (
-                          adjBlock &&
-                          (adjBlock.typeId === 'minecraft:dispenser' ||
-                            adjBlock.typeId === 'minecraft:dropper')
-                        ) {
-                          const adjFacing =
-                            adjBlock.permutation.getState('facing_direction');
-                          if (isOppositeFacing(facing, adjFacing)) {
-                            DS.log(
-                              `Anti-dupe: Dispenser/Dropper dupe trap triggered near ${player.name}`,
-                            );
-                            for (const i of bundleSlots) {
-                              container.setItem(i, undefined);
-                            }
-                            world.sendMessage(`§c${player.name} tried to dupe`);
-                            block.setType('minecraft:air');
-                            adjBlock.setType('minecraft:air');
-                          }
-                        }
-                      }
+                      world.sendMessage(`§c${player.name} tried to dupe`);
+                      block.setType('minecraft:air');
+                      adjBlock.setType('minecraft:air');
                     }
                   }
                 }
               }
-            } catch (e) {}
+            }
           }
-        }
+        } catch {}
       }
     }
   } catch (e) {

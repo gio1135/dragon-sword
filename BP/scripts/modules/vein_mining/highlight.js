@@ -1,11 +1,12 @@
-import { world, EquipmentSlot } from "@minecraft/server";
+import { world, system, EquipmentSlot } from "@minecraft/server";
 import {
   GetBlockCategory,
   IsActivated,
   IsBlockAllowed,
 } from "./requirements.js";
 import { GetPattern } from "./modes.js";
-import { GetLocId, IdToPos, DisplayActionBar, CONNECTION_OFFSETS } from "./utils.js";
+import { GetLocId, IdToPos, DisplayActionBar, CONNECTION_OFFSETS, GetPlayerFeetPos } from "./utils.js";
+import { MagnetItems } from "./mining_logic.js";
 import {
   OUTLINE_STYLES,
   LIQUIDS,
@@ -136,12 +137,19 @@ class HighlightManager {
       }
 
       if (session && session.blockSet.has(breakData.locId)) {
+        const dropPos = GetPlayerFeetPos(player, breakData.pos);
+        MagnetItems(player.dimension, breakData.pos, dropPos);
+        system.runTimeout(() => {
+          if (player.isValid) {
+            MagnetItems(player.dimension, breakData.pos, GetPlayerFeetPos(player, dropPos));
+          }
+        }, 2);
         const blockList = Array.from(session.blockSet);
         RunChainBreak2(
           player,
           blockList,
           breakData.typeId,
-          breakData.pos,
+          dropPos,
           blockList.length,
         );
         continue;
@@ -161,12 +169,19 @@ class HighlightManager {
         });
 
         const newSession = this.sessions.get(player.id);
+        const dropPos = GetPlayerFeetPos(player, breakData.pos);
+        MagnetItems(player.dimension, breakData.pos, dropPos);
+        system.runTimeout(() => {
+          if (player.isValid) {
+            MagnetItems(player.dimension, breakData.pos, GetPlayerFeetPos(player, dropPos));
+          }
+        }, 2);
         const blockList = Array.from(newSession.blockSet);
         RunChainBreak2(
           player,
           blockList,
           breakData.typeId,
-          breakData.pos,
+          dropPos,
           blockList.length,
         );
       }

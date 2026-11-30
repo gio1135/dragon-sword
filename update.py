@@ -282,28 +282,192 @@ def deploy_external_packs():
       shutil.copytree(sp['path'], dest_path, ignore=shutil.ignore_patterns('*.zip', '*.mcaddon'))
       print(f"Deployed {sp['name']} to {dest_path}")
 
-def update_external_packs():
+def parse_ver_tuple(ver):
+  if isinstance(ver, list):
+    return [int(x) for x in ver[:3]]
+  if isinstance(ver, str):
+    parts = [int(x) for x in re.findall(r'\d+', ver)[:3]]
+    while len(parts) < 3:
+      parts.append(0)
+    return parts
+  return [1, 0, 0]
+
+def format_ver_value(template, v_list):
+  if isinstance(template, str):
+    return '.'.join(str(x) for x in v_list)
+  return list(v_list)
+
+def write_clean_pack_json(path, data):
+  text = json.dumps(data, indent=2)
+  cleaned = '\n'.join(line.rstrip() for line in text.splitlines()).rstrip('\r\n')
+  with open(path, 'w', encoding='utf-8', newline='\n') as f:
+    f.write(cleaned)
+
+def collect_32k_packs():
+  packs_dir = os.path.join(PROJECT_DIR, '32k packs')
+  if not os.path.isdir(packs_dir):
+    return []
+  result = []
+  for pack_name in sorted(os.listdir(packs_dir)):
+    pack_dir = os.path.join(packs_dir, pack_name)
+    if not os.path.isdir(pack_dir):
+      continue
+    bp_dir = None
+    rp_dir = None
+    for sub in sorted(os.listdir(pack_dir)):
+      sub_path = os.path.join(pack_dir, sub)
+      man_path = os.path.join(sub_path, 'manifest.json')
+      if not os.path.isdir(sub_path) or not os.path.exists(man_path):
+        continue
+      m = read_manifest(man_path)
+      if not m:
+        continue
+      mod_types = {mod.get('type') for mod in m.get('modules', [])}
+      if mod_types & {'data', 'script'}:
+        bp_dir = sub_path
+      elif 'resources' in mod_types:
+        rp_dir = sub_path
+    if bp_dir or rp_dir:
+      result.append((pack_dir, pack_name, bp_dir, rp_dir))
+  return result
+
+def snapshot_32k_versions():
+  snap = {}
+  for pack_dir, _, bp_dir, rp_dir in collect_32k_packs():
+    best = [0, 0, 0]
+    for sub_dir in (bp_dir, rp_dir):
+      if not sub_dir:
+        continue
+      m = read_manifest(os.path.join(sub_dir, 'manifest.json'))
+      if m and 'header' in m and 'version' in m['header']:
+        cand = parse_ver_tuple(m['header']['version'])
+        if cand > best:
+          best = cand
+    snap[pack_dir] = best
+  return snap
+
+def package_32k_mcaddon(pack_dir, pack_name, v_str, bp_dir, rp_dir):
+  slug = pack_name.replace(' ', '_')
+  addon_name = f'{slug}_v{v_str}.mcaddon'
+  addon_path = os.path.join(pack_dir, addon_name)
+  for existing in os.listdir(pack_dir):
+    if existing.endswith('.mcaddon'):
+      try:
+        os.remove(os.path.join(pack_dir, existing))
+      except Exception:
+        pass
+  with zipfile.ZipFile(addon_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+    for sub_dir in (bp_dir, rp_dir):
+      if not sub_dir or not os.path.isdir(sub_dir):
+        continue
+      for root, _, files in os.walk(sub_dir):
+        for file in files:
+          if file.endswith(('.zip', '.mcaddon')):
+            continue
+          full = os.path.join(root, file)
+          rel = os.path.relpath(full, pack_dir)
+          zf.write(full, rel)
+  return addon_name
+
+def sync_32k_pack_versions(before_versions, bump_type):
+  for pack_dir, pack_name, bp_dir, rp_dir in collect_32k_packs():
+    man_paths = []
+    manifests = {}
+    pack_uuids = set()
+    cur_best = [0, 0, 0]
+    for sub_dir in (bp_dir, rp_dir):
+      if not sub_dir:
+        continue
+      mp = os.path.join(sub_dir, 'manifest.json')
+      m = read_manifest(mp)
+      if not m or 'header' not in m:
+        continue
+      man_paths.append((sub_dir, mp))
+      manifests[sub_dir] = m
+      if 'uuid' in m['header']:
+        pack_uuids.add(m['header']['uuid'])
+      cand = parse_ver_tuple(m['header'].get('version', [1, 0, 0]))
+      if cand > cur_best:
+        cur_best = cand
+    if not manifests:
+      continue
+    prev_v = before_versions.get(pack_dir, [0, 0, 0])
+    base_v = cur_best if cur_best >= prev_v else prev_v
+    new_v = bump_version(list(base_v), bump_type) if bump_type in ('major', 'minor', 'patch') else list(base_v)
+    v_str = '.'.join(str(x) for x in new_v)
+    old_str = '.'.join(str(x) for x in base_v)
+    for sub_dir, mp in man_paths:
+      m = manifests[sub_dir]
+      old_raw_ver = m['header'].get('version')
+      new_val = format_ver_value(old_raw_ver, new_v)
+      m['header']['version'] = new_val
+      h_name = m['header'].get('name', pack_name)
+      base_name = re.sub(r'\s+v?\d+\.\d+\.\d+$', '', h_name)
+      m['header']['name'] = f'{base_name} v{v_str}'
+      h_desc = m['header'].get('description')
+      if isinstance(h_desc, str) and re.search(r'\bv\d+\.\d+\.\d+\b', h_desc):
+        m['header']['description'] = re.sub(r'\bv\d+\.\d+\.\d+\b', f'v{v_str}', h_desc)
+      for mod in m.get('modules', []):
+        if mod.get('version') == old_raw_ver:
+          mod['version'] = format_ver_value(mod['version'], new_v)
+      for dep in m.get('dependencies', []):
+        if dep.get('uuid') in pack_uuids:
+          dep['version'] = format_ver_value(dep.get('version', old_raw_ver), new_v)
+      write_clean_pack_json(mp, m)
+      texts_dir = os.path.join(sub_dir, 'texts')
+      if os.path.isdir(texts_dir):
+        for fname in os.listdir(texts_dir):
+          if not fname.endswith('.lang'):
+            continue
+          lp = os.path.join(texts_dir, fname)
+          with open(lp, 'r', encoding='utf-8', errors='ignore') as f:
+            lang_raw = f.read()
+          lang_new = re.sub(
+            r'^(pack\.(?:name|description)=.*?\bv)\d+\.\d+\.\d+\b',
+            rf'\g<1>{v_str}',
+            lang_raw,
+            flags=re.MULTILINE
+          )
+          if lang_new != lang_raw:
+            cleaned = '\n'.join(line.rstrip() for line in lang_new.splitlines()).rstrip('\r\n')
+            with open(lp, 'w', encoding='utf-8', newline='\n') as f:
+              f.write(cleaned)
+    addon_name = package_32k_mcaddon(pack_dir, pack_name, v_str, bp_dir, rp_dir)
+    if new_v != base_v:
+      print(f'  {pack_name}: {old_str} -> {v_str} ({addon_name})')
+    else:
+      print(f'  {pack_name}: {v_str} ({addon_name})')
+
+def update_external_packs(bump_type='dev'):
   print('Updating external packs...')
+  before_versions = snapshot_32k_versions()
   import patch_external_packs
-  patch_external_packs.patch_all()
+  patch_external_packs.patch_all(bump_heads=False)
+  sync_32k_pack_versions(before_versions, bump_type)
   deploy_external_packs()
   print('External packs updated and deployed successfully')
 
 def main():
-  if len(sys.argv) < 2 or sys.argv[1] not in ['major', 'minor', 'patch', 'dev', 'external', 'heads']:
-    print("Usage: python update.py [major|minor|patch|dev|external|heads]")
+  if len(sys.argv) < 2 or sys.argv[1] not in ['major', 'minor', 'patch', 'dev', 'external', 'heads', 'structures']:
+    print('Usage: python update.py [major|minor|patch|dev|external|heads|structures]')
     sys.exit(1)
 
   bump_type = sys.argv[1]
 
   if bump_type == 'external':
-    update_external_packs()
+    ext_bump = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] in ['major', 'minor', 'patch', 'dev'] else 'patch'
+    update_external_packs(ext_bump)
     sys.exit(0)
 
   if bump_type == 'heads':
     from Tools import update_heads
     update_heads.update_workflow()
     sys.exit(0)
+
+  if bump_type == 'structures':
+    import subprocess
+    sender = os.path.join(PROJECT_DIR, 'Tools', 'structure_sender', 'send_structures.mjs')
+    sys.exit(subprocess.call(['node', sender, *sys.argv[2:]]))
 
   build_mounts()
   build_items()
@@ -403,8 +567,8 @@ def main():
 
       write_manifest(manifest_path, data)
 
-  print("Deployed updated BP and RP to Minecraft development folders")
-  update_external_packs()
+  print('Deployed updated BP and RP to Minecraft development folders')
+  update_external_packs(bump_type)
 
 
 

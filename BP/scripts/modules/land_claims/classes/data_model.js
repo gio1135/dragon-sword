@@ -37,6 +37,25 @@ export const ClaimBlocksBehavior = {
   DEFAULT: 0,
 };
 
+const LEGACY_ENTITY_PERMISSION_KEYS = ['protectUtilityEntities', 'protectEntities'];
+const MOB_PERMISSION_KEYS = [
+  'allowAttackingPassiveMobs',
+  'allowAttackingHostileMobs',
+  'allowAttackingNeutralMobs',
+  'allowAttackingPets',
+];
+
+function resetLegacyMobPermissions(permissions, source) {
+  const hasLegacyEntityPermission = LEGACY_ENTITY_PERMISSION_KEYS.some(
+    (key) => source[key] !== undefined,
+  );
+  if (!hasLegacyEntityPermission) return;
+  for (const key of MOB_PERMISSION_KEYS) {
+    const definition = PermissionRegistry.get(key);
+    permissions.permissions[key] = definition ? definition.defaultValue : false;
+  }
+}
+
 export const PermissionTypes = {
   ENTER_CLAIM: 'enterClaim',
   BREAK_BLOCKS: 'breakBlocks',
@@ -45,6 +64,7 @@ export const PermissionTypes = {
   USE_DOORS: 'useDoors',
   USE_SWITCHES: 'useSwitches',
   OPEN_CONTAINERS: 'openContainers',
+  VIEW_CONTAINERS: 'viewContainers',
   USE_BEDS: 'useBeds',
   ALLOW_TNT: 'allowTnt',
   EDIT_SIGNS: 'editSigns',
@@ -103,6 +123,7 @@ export class Permissions {
         }
       }
     }
+    resetLegacyMobPermissions(p, source);
 
     if (
       source['useTNT'] !== undefined &&
@@ -154,6 +175,7 @@ export class PlayerPermissions extends Permissions {
         }
       }
     }
+    resetLegacyMobPermissions(pp, source);
 
     if (
       source['useTNT'] !== undefined &&

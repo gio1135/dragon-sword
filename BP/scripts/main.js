@@ -5,6 +5,7 @@ import './core/events.js';
 import './core/ui.js';
 import './core/admin_interaction.js';
 import './core/commands.js';
+import './core/legacy_stats_bridge.js';
 import './modules/index.js';
 
 DS.init();
