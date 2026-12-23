@@ -1,6 +1,5 @@
 import {
   world,
-  system,
   EquipmentSlot,
   ItemStack,
   EnchantmentTypes,
@@ -16,9 +15,6 @@ import {
 
 const JADE_MARKER_NAME = '§r§0§w§r';
 const JADE_BACKUP_PROPERTY = 'jawa:mirrorBackup';
-const KEEP_TA_PREFIX = 'keepinv_';
-const PENDING_CAPTURE_PLAYERS = new Set();
-let areaSeq = 0;
 
 function isJadeMarker(item) {
   try {
@@ -26,19 +22,6 @@ function isJadeMarker(item) {
   } catch {
     return false;
   }
-}
-
-function hasActiveJadeMirror(player, inventory) {
-  try {
-    if (player.getDynamicProperty(JADE_BACKUP_PROPERTY) !== undefined) {
-      return true;
-    }
-  } catch {}
-  if (!inventory) return false;
-  for (let slot = 0; slot < inventory.size; slot++) {
-    if (isJadeMarker(inventory.getItem(slot))) return true;
-  }
-  return false;
 }
 
 function clampLocation(dimension, rawLocation) {
@@ -172,51 +155,6 @@ function trySpawnCandidate(dimension, baseLocation) {
   return null;
 }
 
-function nextTick() {
-  return new Promise((resolve) => system.run(resolve));
-}
-
-async function ensureAllaySpawned(dimension, rawLocation) {
-  const base = clampLocation(dimension, rawLocation);
-  const direct = trySpawnCandidate(dimension, base);
-  if (direct) return direct;
-
-  let areaId = null;
-  try {
-    const cx = Math.floor(base.x / 16) * 16;
-    const cz = Math.floor(base.z / 16) * 16;
-    const opts = {
-      dimension,
-      from: { x: cx, y: Math.floor(base.y), z: cz },
-      to: { x: cx + 15, y: Math.floor(base.y), z: cz + 15 },
-    };
-    if (world.tickingAreaManager.hasCapacity(opts)) {
-      areaSeq = (areaSeq + 1) % 1000000;
-      areaId = `${KEEP_TA_PREFIX}${areaSeq}`;
-      await world.tickingAreaManager.createTickingArea(areaId, opts);
-      for (let i = 0; i < 60; i++) {
-        let loaded = false;
-        try {
-          loaded = dimension.isChunkLoaded(base);
-        } catch {}
-        if (loaded) break;
-        await nextTick();
-      }
-      const spawned = trySpawnCandidate(dimension, base);
-      if (spawned) return spawned;
-    }
-  } catch (e) {
-    console.warn(`[DS] Ticking area spawn fallback failed: ${e}`);
-  } finally {
-    if (areaId) {
-      try {
-        world.tickingAreaManager.removeTickingArea(areaId);
-      } catch {}
-    }
-  }
-  return null;
-}
-
 function collectNearbyDrops(dimension, location, storage) {
   let picked = 0;
   try {
@@ -264,24 +202,21 @@ function hasAnyDropsNear(dimension, location) {
   return false;
 }
 
-function formatDimensionName(dimId) {
-  if (dimId === 'minecraft:nether') return 'the nether';
-  if (dimId === 'minecraft:the_end') return 'the end';
-  return 'the overworld';
-}
-
-function notifyPlayerSpawnLocation(player, dimensionId, spawnLoc, keptXp) {
-  const x = Math.floor(spawnLoc.x);
-  const y = Math.floor(spawnLoc.y);
-  const z = Math.floor(spawnLoc.z);
-  const msg = `§eYour items are guarded by your soul allay at §f${x}, ${y}, ${z} §ein ${formatDimensionName(dimensionId)}`;
+function queueRespawnState(player, snap, clearInventory) {
   if (player?.isValid) {
     try {
-      player.setDynamicProperty('32k:pending_xp', keptXp);
-      player.sendMessage(msg);
+      player.setDynamicProperty('32k:pending_xp', snap.keptXp);
+      if (clearInventory) clearLivePlayerGear(player);
       return;
     } catch {}
   }
+
+  try {
+    world.setDynamicProperty(
+      `32k:pending_death_${snap.playerId}`,
+      JSON.stringify({ version: 2, xp: snap.keptXp, clearInv: clearInventory }),
+    );
+  } catch {}
 }
 
 function configureAllayMetadata(allay, ownerId, ownerName, playerIfValid) {
@@ -322,9 +257,7 @@ function clearLivePlayerGear(player) {
   }
 }
 
-async function captureDeathInventory(player, dimension, location, fallbackSnapshot) {
-  const isLivePlayer = Boolean(player?.isValid);
-  const snap = isLivePlayer ? takeLiveSnapshot(player) : fallbackSnapshot;
+function captureDeathInventory(player, dimension, location, snap) {
   if (!snap) return;
 
   const hasLiveItems =
@@ -333,93 +266,69 @@ async function captureDeathInventory(player, dimension, location, fallbackSnapsh
     snap.armor.some(([, it]) => Boolean(it)) ||
     hasAnyDropsNear(dimension, location);
 
-  if (!hasLiveItems) {
-    if (isLivePlayer) {
-      try {
-        player.setDynamicProperty('32k:pending_xp', snap.keptXp);
-      } catch {}
-    } else {
-      try {
-        world.setDynamicProperty(
-          `32k:pending_death_${snap.playerId}`,
-          JSON.stringify({ xp: snap.keptXp, clearInv: true }),
-        );
-      } catch {}
-    }
-    return;
-  }
-
-  const spawned = await ensureAllaySpawned(dimension, location);
-  if (!spawned) {
-    console.warn(`[DS] Could not spawn soul allay for ${snap.playerName}`);
-    return;
-  }
-
-  const { entity: allay, location: spawnLoc } = spawned;
-  const storage = allay.getComponent('minecraft:inventory')?.container;
-  if (!storage) {
-    allay.remove();
-    return;
-  }
-
   let stored = 0;
+  let snapshotGearStored = false;
+  const hasSnapshotGear =
+    snap.invItems.some(([, item]) => Boolean(item)) ||
+    Boolean(snap.offhand) ||
+    snap.armor.some(([, item]) => Boolean(item));
 
-  if (player?.isValid) {
-    const live = takeLiveSnapshot(player);
-    for (const [slot, item] of live.invItems) {
-      if (!item) continue;
-      storage.setItem(slot, item);
-      stored++;
+  try {
+    if (hasLiveItems) {
+      const spawned = trySpawnCandidate(dimension, clampLocation(dimension, location));
+      if (spawned) {
+        const { entity: allay, location: spawnLoc } = spawned;
+        const storage = allay.getComponent('minecraft:inventory')?.container;
+        if (storage) {
+          const gearCount =
+            snap.invItems.filter(([, item]) => Boolean(item)).length +
+            Number(Boolean(snap.offhand)) +
+            snap.armor.filter(([, item]) => Boolean(item)).length;
+          let gearCopySucceeded = true;
+
+          try {
+            for (const [slot, item] of snap.invItems) {
+              if (!item) continue;
+              storage.setItem(slot, item);
+              stored++;
+            }
+            if (snap.offhand) {
+              storage.setItem(OFFHAND_SLOT, snap.offhand);
+              stored++;
+            }
+            for (const [containerSlot, armorItem] of snap.armor) {
+              if (!armorItem) continue;
+              storage.setItem(containerSlot, armorItem);
+              stored++;
+            }
+          } catch (e) {
+            gearCopySucceeded = false;
+            console.warn(`[DS] Could not store all items for ${snap.playerName}: ${e}`);
+          }
+          snapshotGearStored = gearCopySucceeded && stored === gearCount;
+
+          if (snapshotGearStored) {
+            stored += collectNearbyDrops(dimension, spawnLoc, storage);
+          }
+
+          if (gearCopySucceeded && stored > 0) {
+            configureAllayMetadata(allay, snap.playerId, snap.playerName, player);
+          } else {
+            allay.remove();
+          }
+        } else {
+          allay.remove();
+        }
+      }
     }
-    if (live.offhand) {
-      storage.setItem(OFFHAND_SLOT, live.offhand);
-      stored++;
-    }
-    for (const [containerSlot, armorItem] of live.armor) {
-      if (!armorItem) continue;
-      storage.setItem(containerSlot, armorItem);
-      stored++;
-    }
-    clearLivePlayerGear(player);
-  } else {
-    for (const [slot, item] of snap.invItems) {
-      if (!item) continue;
-      storage.setItem(slot, item);
-      stored++;
-    }
-    if (snap.offhand) {
-      storage.setItem(OFFHAND_SLOT, snap.offhand);
-      stored++;
-    }
-    for (const [containerSlot, armorItem] of snap.armor) {
-      if (!armorItem) continue;
-      storage.setItem(containerSlot, armorItem);
-      stored++;
-    }
-    try {
-      world.setDynamicProperty(
-        `32k:pending_death_${snap.playerId}`,
-        JSON.stringify({
-          xp: snap.keptXp,
-          clearInv: true,
-          x: Math.floor(spawnLoc.x),
-          y: Math.floor(spawnLoc.y),
-          z: Math.floor(spawnLoc.z),
-          dim: dimension.id,
-        }),
-      );
-    } catch {}
+  } catch (e) {
+    console.warn(`[DS] Failed to capture death inventory for ${snap.playerName}: ${e}`);
   }
 
-  stored += collectNearbyDrops(dimension, spawnLoc, storage);
-
-  if (stored === 0) {
-    allay.remove();
-    return;
-  }
-
-  configureAllayMetadata(allay, snap.playerId, snap.playerName, player);
-  notifyPlayerSpawnLocation(player, dimension.id, spawnLoc, snap.keptXp);
+  // Commit the XP penalty and inventory transfer before the player can respawn.
+  // Never re-read or clear inventory after yielding to chunk loading: that can
+  // accidentally erase the inventory they just received at spawn.
+  queueRespawnState(player, snap, stored > 0 && snapshotGearStored && hasSnapshotGear);
 }
 
 world.afterEvents.entityDie.subscribe(
@@ -442,27 +351,11 @@ function onPlayerDeath(player) {
     mode = 'survival';
   }
   if (mode !== 'survival' && mode !== 'adventure') return;
-  if (PENDING_CAPTURE_PLAYERS.has(player.id)) return;
 
   const dimension = player.dimension;
-  const inventory = player.getComponent('minecraft:inventory')?.container;
   const location = clampLocation(dimension, player.location);
-  const fallback = takeLiveSnapshot(player);
-
-  if (hasActiveJadeMirror(player, inventory)) {
-    PENDING_CAPTURE_PLAYERS.add(player.id);
-    system.run(() => {
-      PENDING_CAPTURE_PLAYERS.delete(player.id);
-      captureDeathInventory(player, dimension, location, fallback).catch((e) => {
-        console.warn(`[DS] Failed deferred death capture for ${fallback.playerName}: ${e}`);
-      });
-    });
-    return;
-  }
-
-  captureDeathInventory(player, dimension, location, fallback).catch((e) => {
-    console.warn(`[DS] Failed death capture for ${fallback.playerName}: ${e}`);
-  });
+  const snapshot = takeLiveSnapshot(player);
+  captureDeathInventory(player, dimension, location, snapshot);
 }
 
 function penalizeItem(item) {
@@ -502,15 +395,13 @@ world.afterEvents.playerSpawn.subscribe(({ player }) => {
     world.setDynamicProperty(offlineKey, undefined);
     try {
       const info = JSON.parse(offlineRaw);
-      if (info.clearInv) clearLivePlayerGear(player);
+      // Older builds could leave a stale clear request after the player had
+      // already respawned. Ignore those legacy requests so a later login
+      // cannot erase inventory acquired since then.
+      if (info.clearInv && info.version === 2) clearLivePlayerGear(player);
       if (info.xp !== undefined) {
         player.resetLevel();
         if (info.xp > 0) player.addExperience(info.xp);
-      }
-      if (info.x !== undefined && info.y !== undefined && info.z !== undefined) {
-        player.sendMessage(
-          `§eYour items are guarded by your soul allay at §f${info.x}, ${info.y}, ${info.z} §ein ${formatDimensionName(info.dim)}`,
-        );
       }
     } catch {}
   }

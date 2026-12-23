@@ -115,6 +115,15 @@ function openAdminMenu(player) {
 
   const ui = DS.ui.action('Admin menu');
 
+  // One global switch for admin UIs across all 32k packs. Packs read
+  // `32k:features.admin_ui`. Default off unless enabled here.
+  let adminUiEnabled = false;
+  try { adminUiEnabled = FeatureFlags.getFlags()['admin_ui'] === true; } catch { adminUiEnabled = false; }
+  ui.button(adminUiEnabled ? 'Admin UIs: ON' : 'Admin UIs: OFF', () => {
+    FeatureFlags.setEnabled('admin_ui', !adminUiEnabled);
+    system.run(() => openAdminMenu(player));
+  });
+
   for (const mod of MODULES) {
     if (mod.adminUI) {
       const uis = Array.isArray(mod.adminUI) ? mod.adminUI : [mod.adminUI];

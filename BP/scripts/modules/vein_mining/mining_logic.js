@@ -83,7 +83,10 @@ export function BreakBlockLogic(
 
   const isLeaf = blockId.includes('leaves') || blockId.includes('_leaf');
   if (hasSilk && (SILK_LIST.includes(blockId) || isLeaf)) {
-    if (safeSpawnItem(dimension, blockId, 1, dropPos)) {
+    let silkBlockId = blockId;
+    if (blockId === 'minecraft:lit_redstone_ore') silkBlockId = 'minecraft:redstone_ore';
+    if (blockId === 'minecraft:lit_deepslate_redstone_ore') silkBlockId = 'minecraft:deepslate_redstone_ore';
+    if (safeSpawnItem(dimension, silkBlockId, 1, dropPos)) {
       destroyWithNoDrops(dimension, pos);
       return;
     }

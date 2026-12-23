@@ -94,7 +94,7 @@ if (itemStack?.typeId === SHOVEL_ID) {
   pd.resizingClaimName = claim.name;
   isResize = true;
 
-  player.sendMessage(`§aResizing '§f${claim.name}§a'. Sneak + use shovel to set new corner`);
+  player.sendMessage(`§aResizing §f${claim.name}§a. Sneak and use the golden shovel to set the new corner`);
   player.playSound('random.orb');
   break;
   }
@@ -113,12 +113,12 @@ const pd = ClaimManager.getOrCreatePlayer(player);
 if (!pd.firstPoint) {
  const maxClaims = ClaimManager.settings.maxClaimAmount;
  if (pd.claims.length >= maxClaims && pd.resizingClaimName === '') {
- player.sendMessage(`§cYou have reached the maximum of §6${maxClaims}§c claims`);
+ player.sendMessage(`§cYou reached the claim limit of §6${maxClaims}`);
  return;
  }
 
  pd.firstPoint = location;
- player.sendMessage('§aFirst corner set. Sneak + use shovel to set second corner');
+ player.sendMessage('§aFirst corner set. Sneak and use the golden shovel on the opposite corner to finish the claim');
  player.playSound('random.orb');
 
  const min = ClaimManager.settings.claimMinimumWidth;
@@ -148,14 +148,14 @@ if (!pd.firstPoint) {
 
  const minSize = ClaimManager.settings.claimMinimumWidth;
  if (dx < minSize || dz < minSize) {
- player.sendMessage(`§cClaim too small. Minimum is §6${minSize}x${minSize}`);
+ player.sendMessage(`§cClaim too small. Minimum size is §6${minSize} by ${minSize}`);
  return;
  }
 
  if (pd.resizingClaimName === '') {
  const maxClaims = ClaimManager.settings.maxClaimAmount;
  if (pd.claims.length >= maxClaims) {
-  player.sendMessage(`§cYou have reached the maximum of §6${maxClaims}§c claims`);
+  player.sendMessage(`§cYou reached the claim limit of §6${maxClaims}`);
   pd.firstPoint = null;
   return;
  }
@@ -179,7 +179,7 @@ if (!pd.firstPoint) {
  }
 
  if (pd.claimBlocks.amount < costDiff) {
- player.sendMessage(`§cNot enough claim blocks. Cost: §6${costDiff}§c, You have: §6${pd.claimBlocks.amount}`);
+ player.sendMessage(`§cNot enough claim blocks. Cost §6${costDiff}§c. You have §6${pd.claimBlocks.amount}`);
  return;
  }
 
@@ -205,7 +205,7 @@ if (!pd.firstPoint) {
  });
 
  if (overlap) {
- player.sendMessage('§cClaim overlaps with existing claim: \'§f' + overlappingClaimName + '§c\'');
+ player.sendMessage('§cClaim overlaps with existing claim §f' + overlappingClaimName);
  return;
  }
 

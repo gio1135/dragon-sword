@@ -1,5 +1,5 @@
 {
-  "format_version": "1.26.50",
+  "format_version": "1.26.60",
   "minecraft:entity": {
     "description": {
       "identifier": "minecraft:strider",
@@ -65,19 +65,22 @@
           ]
         },
         "minecraft:rideable": {
+          "dismount_mode": "look_direction",
           "seat_count": 1,
           "crouching_skip_interact": true,
           "family_types": [
             "player"
           ],
           "interact_text": "action.interact.ride.strider",
-          "seats": {
-            "position": [
-              0.0,
-              1.7,
-              -0.2
-            ]
-          }
+          "seats": [
+            {
+              "position": [
+                0.0,
+                1.7,
+                -0.2
+              ]
+            }
+          ]
         },
         "minecraft:item_controllable": {
           "control_items": "warped_fungus_on_a_stick"
@@ -126,13 +129,15 @@
             "zombie_pigman"
           ],
           "interact_text": "action.interact.ride.strider",
-          "seats": {
-            "position": [
-              0.0,
-              1.7,
-              -0.2
-            ]
-          }
+          "seats": [
+            {
+              "position": [
+                0.0,
+                1.7,
+                -0.2
+              ]
+            }
+          ]
         }
       },
       "minecraft:strider_parent_jockey": {
@@ -149,13 +154,15 @@
           "family_types": [
             "strider"
           ],
-          "seats": {
-            "position": [
-              0.0,
-              1.7,
-              0.0
-            ]
-          }
+          "seats": [
+            {
+              "position": [
+                0.0,
+                1.7,
+                0.0
+              ]
+            }
+          ]
         }
       },
       "minecraft:strider_baby": {
@@ -440,12 +447,7 @@
       },
       "minecraft:behavior.panic": {
         "priority": 3,
-        "speed_multiplier": 1.1,
-        "panic_sound": "panic",
-        "sound_interval": {
-          "range_min": 1.0,
-          "range_max": 3.0
-        }
+        "speed_multiplier": 1.1
       },
       "minecraft:behavior.tempt": {
         "priority": 5,
@@ -454,12 +456,7 @@
           "warped_fungus",
           "warped_fungus_on_a_stick"
         ],
-        "can_tempt_while_ridden": true,
-        "tempt_sound": "tempt",
-        "sound_interval": {
-          "range_min": 2.0,
-          "range_max": 5.0
-        }
+        "can_tempt_while_ridden": true
       },
       "minecraft:conditional_bandwidth_optimization": {},
       "minecraft:mob_effect": {
