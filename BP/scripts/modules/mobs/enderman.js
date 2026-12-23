@@ -1,13 +1,25 @@
 import { system, world } from '@minecraft/server';
 
 system.runInterval(() => {
-  const dimensions = ['overworld', 'nether', 'the_end'];
-  for (const dimId of dimensions) {
-    const dimension = world.getDimension(dimId);
+  const seenEndermen = new Set();
+  for (const player of world.getAllPlayers()) {
+    if (!player.isValid) continue;
+    const dimension = player.dimension;
+    let endermen;
+    try {
+      endermen = dimension.getEntities({
+        type: 'minecraft:enderman',
+        location: player.location,
+        maxDistance: 32,
+      });
+    } catch {
+      continue;
+    }
 
-    const endermen = dimension.getEntities({ type: 'minecraft:enderman' });
     for (const enderman of endermen) {
       if (!enderman.isValid) continue;
+      if (seenEndermen.has(enderman.id)) continue;
+      seenEndermen.add(enderman.id);
 
       const healthComp = enderman.getComponent('minecraft:health');
       if (!healthComp) continue;
@@ -56,4 +68,4 @@ system.runInterval(() => {
       }
     }
   }
-}, 10);
+}, 20);

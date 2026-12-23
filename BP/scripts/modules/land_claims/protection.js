@@ -973,6 +973,25 @@ system.runInterval(() => {
   }
 }, 10);
 
+// A respawn may place a player inside a claim that they cannot enter. The
+// pre-death safe position is stale and can send them straight back to where
+// they died, so treat the actual spawn point as the new baseline.
+world.afterEvents.playerSpawn.subscribe(({ player }) => {
+  if (!player?.isValid) return;
+
+  const location = { ...player.location };
+  PLAYER_POSITIONS.set(player.id, location);
+
+  const state = PLAYER_CLAIM_STATE.get(player.id);
+  if (state) {
+    state.blockKey = null;
+    state.claim = null;
+    state.lastQueryTick = -ACTIONBAR_REFRESH_TICKS;
+    state.showingBar = false;
+    state.lastInfo = '';
+  }
+});
+
 world.afterEvents.playerLeave.subscribe((ev) => {
   PLAYER_POSITIONS.delete(ev.playerId);
   PLAYER_CLAIM_STATE.delete(ev.playerId);

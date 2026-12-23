@@ -10,6 +10,20 @@ import { DS } from '../../../core/ds.js';
 const PENDING_STAT_BREAKS = new Map();
 let statFlushScheduled = false;
 
+function oreFamily(typeId) {
+  if (!typeId?.includes("_ore")) return typeId;
+  const base = typeId
+    .replace("minecraft:", "")
+    .replace(/^lit_/, "")
+    .replace(/^deepslate_/, "")
+    .replace(/^lit_deepslate_/, "");
+  return `ore:${base}`;
+}
+
+function oreTypesMatch(a, b) {
+  return oreFamily(a) === oreFamily(b);
+}
+
 function recordVeinMined(playerId, typeId) {
   if (!playerId || !typeId) return;
   let counts = PENDING_STAT_BREAKS.get(playerId);
@@ -172,7 +186,9 @@ export function ExecuteSingleBreak(player, blockList, targetTypeId, magnetPos) {
   const block = player.dimension.getBlock(currentBlockPos);
   if (!block) return;
 
-  if (block.typeId !== targetTypeId) return;
+  if (GetBlockCategory(block.typeId) === "ores"
+    ? !oreTypesMatch(block.typeId, targetTypeId)
+    : block.typeId !== targetTypeId) return;
 
   if (!DS.claims.hasPermission(currentBlockPos, player, 'breakBlocks')) {
     return StopMining(player, session);

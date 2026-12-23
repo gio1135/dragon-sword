@@ -1,5 +1,5 @@
 {
-  "format_version": "1.26.30",
+  "format_version": "1.26.70",
   "minecraft:entity": {
     "description": {
       "identifier": "minecraft:skeleton_horse",
@@ -45,13 +45,15 @@
             "zombie"
           ],
           "interact_text": "action.interact.ride.horse",
-          "seats": {
-            "position": [
-              0.0,
-              1.1,
-              -0.2
-            ]
-          }
+          "seats": [
+            {
+              "position": [
+                0.0,
+                1.1,
+                -0.2
+              ]
+            }
+          ]
         }
       },
       "minecraft:skeleton_trap": {
@@ -91,6 +93,7 @@
         "suffocate_time": 0,
         "breathes_water": true
       },
+      "minecraft:freezing_immune": {},
       "minecraft:health": {
         "value": 15,
         "max": 15
@@ -107,6 +110,11 @@
             "cause": "lava",
             "damage_per_tick": 4
           }
+        ]
+      },
+      "minecraft:mob_effect_immunity": {
+        "mob_effects": [
+          "freezing"
         ]
       },
       "minecraft:movement": {
@@ -152,13 +160,15 @@
           "zombie"
         ],
         "interact_text": "action.interact.ride.horse",
-        "seats": {
-          "position": [
-            0.0,
-            1.2,
-            -0.2
-          ]
-        }
+        "seats": [
+          {
+            "position": [
+              0.0,
+              1.2,
+              -0.2
+            ]
+          }
+        ]
       },
       "minecraft:despawn": {
         "despawn_from_distance": {}

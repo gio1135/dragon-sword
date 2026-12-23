@@ -9,12 +9,12 @@ static openMainMenu(player, targetData = null) {
  const pd = targetData || ClaimManager.getOrCreatePlayer(player);
  pd.viewingClaim = false;
 
- const title = targetData ? `Manage: §e${targetData.name}'s§r claims` : 'Land claims';
+ const title = targetData ? `Manage §e${targetData.name}'s§r claims` : 'Land claims';
 
  if (pd.claims.length === 0) {
  const emptyMsg = targetData
   ? `${targetData.name} has §e0§r claims.\n§6Claim blocks: §e${pd.claimBlocks.amount}`
-  : `You have §e0§r claims.\n§6Claim blocks: §e${pd.claimBlocks.amount}\n\n§7To create a claim, hold a golden shovel and break a block in the first corner, then crouch and break a block in the opposite corner`;
+  : `You have §e0§r claims\n§6Claim blocks: §e${pd.claimBlocks.amount}\n\n§7To create a claim, hold a golden shovel and break a block at one corner. Then sneak and break a block at the opposite corner`;
 
  DS.ui.action(title)
   .body(emptyMsg)
@@ -25,7 +25,7 @@ static openMainMenu(player, targetData = null) {
  }
 
  const hourly = ClaimManager.settings.hourlyClaimBlockPayment;
- let desc = `§6Claim blocks: §e${pd.claimBlocks.amount}`;
+ let desc = `§6Claim blocks §e${pd.claimBlocks.amount}`;
 
  if (hourly > 0) {
  const now = Date.now();
@@ -34,7 +34,7 @@ static openMainMenu(player, targetData = null) {
  const remainingMins = Math.ceil(remainingMs / 60000);
 
  if (remainingMins > 0) {
-  desc += `\n§7Next payment in: §e${remainingMins}m`;
+  desc += `\n§7Next payment in §e${remainingMins}m`;
  } else {
   desc += `\n§aPayment due soon`;
  }
@@ -67,7 +67,7 @@ static openClaimDetails(player, claim, targetData = null) {
  const dz = Math.abs(claim.start.z - claim.end.z) + 1;
  const area = dx * dz;
 
- DS.ui.action(claim.name, `§6Area: §e${area} §6blocks §7(${dx}x${dz})`)
+ DS.ui.action(claim.name, `§6Area §e${area} §6blocks §7(${dx}x${dz})`)
  .button('Config', () => this.openConfig(player, claim, targetData))
  .button('Global permissions', () => this.openGlobalPermissions(player, claim, targetData))
  .button('Player permissions', () => this.openPlayerList(player, claim, targetData))
@@ -338,9 +338,9 @@ static openOpPlayerManageMenu(player, targetData) {
 static openAdminConfigMenu(player) {
  const settings = ClaimManager.settings;
  DS.ui.modal('General settings')
- .textField('Min claim size', 'Default: 8', settings.claimMinimumWidth.toString())
- .textField('Max claims per player', 'Default: 3', settings.maxClaimAmount.toString())
- .textField('Hourly claim blocks', 'Default: 100', settings.hourlyClaimBlockPayment.toString())
+ .textField('Min claim size', 'Default 8', settings.claimMinimumWidth.toString())
+ .textField('Max claims per player', 'Default 3', settings.maxClaimAmount.toString())
+ .textField('Hourly claim blocks', 'Default 100', settings.hourlyClaimBlockPayment.toString())
  .submit(response => {
   if (response.canceled) {
   this.openAdminMenu(player);
@@ -398,7 +398,7 @@ static openDisallowedBlocksMenu(player) {
 
 static openAddDisallowedBlockMenu(player) {
  DS.ui.modal('Add disallowed block')
- .textField('Block/item ID', 'Ex: minecraft:tnt', '')
+ .textField('Block/item id', 'minecraft:tnt', '')
  .submit(response => {
   if (response.canceled) {
   this.openDisallowedBlocksMenu(player);
@@ -451,7 +451,7 @@ static openNewClaimMenu(player, start, end, area) {
   pd.claimBlocks.amount -= area;
   ClaimManager.save();
 
-  player.sendMessage(`§aClaim '§f${name}§a' created (§6${area}§a blocks)`);
+ player.sendMessage(`§aClaim §f${name}§a created. Cost §6${area}§a blocks`);
   player.playSound('random.levelup');
  })
  .show(player);
@@ -459,13 +459,13 @@ static openNewClaimMenu(player, start, end, area) {
 
 static openResizeConfirmMenu(player, claimName, start, end, newArea, costDiff) {
  const pd = ClaimManager.getOrCreatePlayer(player);
- const costMsg = (costDiff > 0) ? `\n§6Cost: §c${costDiff} blocks` : `\n§6Refund: §a${Math.abs(costDiff)} blocks`;
+ const costMsg = (costDiff > 0) ? `\n§6Cost §c${costDiff} blocks` : `\n§6Refund §a${Math.abs(costDiff)} blocks`;
 
- DS.ui.message(`Resize '§f${claimName}'?`, `§6New Area: §e${newArea} blocks${costMsg}`)
+ DS.ui.message(`Resize §f${claimName}?`, `§6New area §e${newArea} blocks${costMsg}`)
  .button('Confirm resize', () => {
   const claim = pd.claims.find(c => c.name === claimName);
   if (!claim) {
-  player.sendMessage('§cClaim not found (deleted?)');
+  player.sendMessage('§cClaim not found');
   return;
   }
   claim.start = start;

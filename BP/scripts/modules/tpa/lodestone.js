@@ -1,19 +1,26 @@
-import { world, system, EquipmentSlot } from '@minecraft/server';
+import { world, system, EquipmentSlot, InputPermissionCategory } from '@minecraft/server';
 import { DS } from '../../core/ds.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
 import { DimensionLock } from '../dimension_lock/main.js';
 
-const activeTeleports = new Map();
-const tpQueue = [];
+const trips = new Map();
 const recentTeleports = new Map();
 const noticeCooldowns = new Map();
 const pendingUseTick = new Map();
 
-const LODE_TA_PREFIX = 'lode_';
+const LODESTONE = 'minecraft:lodestone';
+const COMPASS = 'minecraft:lodestone_compass';
+const RETURN_PROPERTY = '32k:lodestone_return';
+const OLD_AREA_PREFIX = 'lode_';
 const COORD_REGEX = /(?:§.)*(-?\d+),\s*(-?\d+),\s*(-?\d+)(?:\s*\[(.*?)\])?/;
 const SAFE_SEARCH_RADIUS = 3;
-const PRELOAD_MARGIN = 4;
-let areaSeq = 0;
+const LOAD_MARGIN = 4;
+const STEP_TICKS = 5;
+const COUNTDOWN_TICKS = 100;
+const LOAD_LIMIT_TICKS = 300;
+const RESEND_TICKS = 100;
+const HOLD_ABOVE = 8;
+const COOLDOWN_MS = 5000;
 
 const HAZARD_BLOCKS = new Set([
   'minecraft:lava',
@@ -82,10 +89,7 @@ const CANDIDATE_OFFSETS = (() => {
     for (let dz = -SAFE_SEARCH_RADIUS; dz <= SAFE_SEARCH_RADIUS; dz++) {
       const horizSq = dx * dx + dz * dz;
       if (horizSq > SAFE_SEARCH_RADIUS * SAFE_SEARCH_RADIUS) continue;
-      if (dx === 0 && dz === 0) {
-        list.push({ dx: 0, dy: 1, dz: 0, score: 0.5 });
-        continue;
-      }
+      if (dx === 0 && dz === 0) continue;
       for (const dy of [0, 1, -1, 2, -2, 3, -3]) {
         const vertPenalty = dy === 0 ? 0 : dy === 1 ? 0.5 : Math.abs(dy) * 2;
         list.push({ dx, dy, dz, score: horizSq + vertPenalty });
@@ -95,6 +99,22 @@ const CANDIDATE_OFFSETS = (() => {
   list.sort((a, b) => a.score - b.score || Math.abs(a.dy) - Math.abs(b.dy));
   return list;
 })();
+
+const BLOCKING_NON_SUPPORTIVE = new Set([
+  'minecraft:web',
+  'minecraft:scaffolding',
+  'minecraft:seagrass',
+  'minecraft:kelp',
+  'minecraft:waterlily',
+  'minecraft:tripwire',
+  'minecraft:trip_wire',
+]);
+
+function isPassable(block) {
+  if (block.isAir) return true;
+  if (block.isLiquid || block.isWaterlogged || BLOCKING_NON_SUPPORTIVE.has(block.typeId)) return false;
+  return NON_SUPPORTIVE_BLOCKS.has(block.typeId);
+}
 
 function isNonSupportiveType(typeId) {
   if (NON_SUPPORTIVE_BLOCKS.has(typeId)) return true;
@@ -158,7 +178,7 @@ function findSafeLodestoneSpot(dimension, targetX, targetY, targetZ) {
 
     const feet = getSafeBlock(dimension, fx, fy, fz);
     const head = getSafeBlock(dimension, fx, fy + 1, fz);
-    if (!feet || !head || !feet.isAir || !head.isAir) continue;
+    if (!feet || !head || !isPassable(feet) || !isPassable(head)) continue;
 
     if (!hasHazardNearCandidate(dimension, fx, fy, fz, minY, maxY, false)) {
       if (!hasHazardNearCandidate(dimension, fx, fy, fz, minY, maxY, true)) {
@@ -184,137 +204,24 @@ function notifyPlayer(player, message, sound = 'note.bass', cooldownMs = 1500) {
   } catch {}
 }
 
-function getPlayerAreaPrefix(playerId) {
-  return `${LODE_TA_PREFIX}${playerId.replace(/[^a-zA-Z0-9]/g, '')}_`;
-}
-
-function removeAreaById(id) {
+function removeOldTickingAreas() {
   try {
-    if (world.tickingAreaManager.hasTickingArea(id)) {
-      world.tickingAreaManager.removeTickingArea(id);
+    for (const area of world.tickingAreaManager.getAllTickingAreas()) {
+      if (area.identifier.startsWith(OLD_AREA_PREFIX)) world.tickingAreaManager.removeTickingArea(area.identifier);
     }
   } catch {}
 }
 
-function pruneOrphanTickingAreas() {
-  const activeAreaNames = new Set();
-  for (const req of activeTeleports.values()) {
-    if (req.tickingAreaName) activeAreaNames.add(req.tickingAreaName);
-  }
+function isDestinationLoaded(trip) {
+  const { dimension, target } = trip;
   try {
-    for (const ta of world.tickingAreaManager.getAllTickingAreas()) {
-      if (ta.identifier.startsWith(LODE_TA_PREFIX) && !activeAreaNames.has(ta.identifier)) {
-        removeAreaById(ta.identifier);
+    for (const dx of [-LOAD_MARGIN, LOAD_MARGIN]) {
+      for (const dz of [-LOAD_MARGIN, LOAD_MARGIN]) {
+        if (!dimension.isChunkLoaded({ x: target.x + dx, y: target.y, z: target.z + dz })) return false;
       }
     }
-  } catch {}
-}
-
-function clampY(dimension, y) {
-  try {
-    const range = dimension.heightRange;
-    return Math.min(Math.max(Math.floor(y), range.min + 2), range.max - 2);
+    return Boolean(dimension.getBlock(target));
   } catch {
-    return Math.min(Math.max(Math.floor(y), -60), 316);
-  }
-}
-
-function isTargetChunkLoaded(dimension, x, y, z) {
-  try {
-    return dimension.isChunkLoaded({ x, y, z });
-  } catch {
-    return false;
-  }
-}
-
-function areSearchChunksLoaded(req) {
-  const y = req.targetY;
-  if (!isTargetChunkLoaded(req.dimension, req.targetX, y, req.targetZ)) {
-    return false;
-  }
-  if (req.singleChunkOnly) return true;
-  const x0 = req.targetX - PRELOAD_MARGIN;
-  const x1 = req.targetX + PRELOAD_MARGIN;
-  const z0 = req.targetZ - PRELOAD_MARGIN;
-  const z1 = req.targetZ + PRELOAD_MARGIN;
-  return (
-    isTargetChunkLoaded(req.dimension, x0, y, z0) &&
-    isTargetChunkLoaded(req.dimension, x1, y, z0) &&
-    isTargetChunkLoaded(req.dimension, x0, y, z1) &&
-    isTargetChunkLoaded(req.dimension, x1, y, z1)
-  );
-}
-
-function isAreaLoaded(req) {
-  if (areSearchChunksLoaded(req)) {
-    return true;
-  }
-  if (req.tickingAreaName) {
-    try {
-      const ta = world.tickingAreaManager.getTickingArea(req.tickingAreaName);
-      if (ta?.isFullyLoaded && areSearchChunksLoaded(req)) {
-        return true;
-      }
-    } catch {}
-  }
-  return false;
-}
-
-function ensureTargetTickingArea(req) {
-  if (areSearchChunksLoaded(req)) {
-    return true;
-  }
-
-  pruneOrphanTickingAreas();
-  const y = clampY(req.dimension, req.targetY);
-  const fullOpts = {
-    dimension: req.dimension,
-    from: {
-      x: Math.floor((req.targetX - PRELOAD_MARGIN) / 16) * 16,
-      y,
-      z: Math.floor((req.targetZ - PRELOAD_MARGIN) / 16) * 16,
-    },
-    to: {
-      x: Math.floor((req.targetX + PRELOAD_MARGIN) / 16) * 16 + 15,
-      y,
-      z: Math.floor((req.targetZ + PRELOAD_MARGIN) / 16) * 16 + 15,
-    },
-  };
-  const cx = Math.floor(req.targetX / 16) * 16;
-  const cz = Math.floor(req.targetZ / 16) * 16;
-  const singleOpts = {
-    dimension: req.dimension,
-    from: { x: cx, y, z: cz },
-    to: { x: cx + 15, y, z: cz + 15 },
-  };
-
-  try {
-    let opts = fullOpts;
-    if (!world.tickingAreaManager.hasCapacity(fullOpts)) {
-      if (!world.tickingAreaManager.hasCapacity(singleOpts)) {
-        req.tickingAreaFailed = true;
-        return false;
-      }
-      opts = singleOpts;
-      req.singleChunkOnly = true;
-    }
-    areaSeq = (areaSeq + 1) % 1000000;
-    const areaId = `${getPlayerAreaPrefix(req.playerId)}${areaSeq}`;
-    req.hasTickingArea = true;
-    req.tickingAreaName = areaId;
-    req.tickingAreaLoading = true;
-    Promise.resolve(world.tickingAreaManager.createTickingArea(areaId, opts)).then(
-      () => {
-        req.tickingAreaLoading = false;
-      },
-      () => {
-        req.tickingAreaLoading = false;
-        req.tickingAreaFailed = true;
-      },
-    );
-    return true;
-  } catch {
-    req.tickingAreaFailed = true;
     return false;
   }
 }
@@ -373,8 +280,7 @@ function tryTeleport(player, itemStack) {
     }
 
     if (
-      activeTeleports.has(playerId) ||
-      tpQueue.find((q) => q.playerId === playerId)
+      trips.has(playerId)
     ) {
       notifyPlayer(player, '§eTeleport already in progress', null, 1500);
       return;
@@ -399,33 +305,17 @@ function tryTeleport(player, itemStack) {
       return;
     }
 
-    const req = {
+    trips.set(playerId, {
       playerId,
       player,
-      targetX,
-      targetY,
-      targetZ,
       dimension: targetDim,
-      startLoc: { x: player.location.x, y: player.location.y, z: player.location.z },
+      target: { x: targetX, y: targetY, z: targetZ },
+      start: { ...player.location },
       ticks: 0,
-      canceled: false,
-      hasTickingArea: false,
-      tickingAreaName: '',
-      tickingAreaLoading: false,
-      tickingAreaFailed: false,
-      notifiedWaitingChunk: false,
-      singleChunkOnly: false,
-    };
-
-    tpQueue.push(req);
-
-    const position = tpQueue.length;
-    if (activeTeleports.size === 10) {
-      const waitTime = getEstimatedWaitTime(position);
-      player.sendMessage(`§eTeleporting in ${waitTime + 5}s (position in queue: ${position})`);
-    } else {
-      player.sendMessage('§eTeleporting in 5 seconds');
-    }
+      hold: null,
+      back: null,
+    });
+    player.sendMessage('§eTeleporting in 5 seconds');
   });
 
   return true;
@@ -517,22 +407,6 @@ world.beforeEvents.playerInteractWithBlock.subscribe((ev) => {
   }
 });
 
-function getEstimatedWaitTime(position) {
-  if (activeTeleports.size < 10) return 0;
-
-  const remainingTicksList = [];
-  for (const req of activeTeleports.values()) {
-    remainingTicksList.push(Math.max(10, 100 - req.ticks));
-  }
-  remainingTicksList.sort((a, b) => a - b);
-
-  const batchIndex = Math.floor((position - 1) / 10);
-  const slotIndex = (position - 1) % 10;
-
-  const waitTicks = remainingTicksList[slotIndex] + batchIndex * 100;
-  return Math.ceil(waitTicks / 20);
-}
-
 world.beforeEvents.itemUse.subscribe((ev) => {
   const { source: player, itemStack } = ev;
   if (tryTeleport(player, itemStack)) {
@@ -551,158 +425,193 @@ function dismountIfRiding(player) {
   return false;
 }
 
-system.runInterval(() => {
+function setFrozen(player, frozen) {
+  player.inputPermissions.setPermissionCategory(InputPermissionCategory.Movement, !frozen);
+}
+
+function fadeScreen(player, holdTime) {
   try {
-    while (activeTeleports.size < 10 && tpQueue.length > 0) {
-      const req = tpQueue.shift();
-      if (!req.player?.isValid) continue;
-      ensureTargetTickingArea(req);
-      activeTeleports.set(req.playerId, req);
-    }
+    player.camera.fade({ fadeTime: { fadeInTime: holdTime ? 0.25 : 0, holdTime, fadeOutTime: 0.5 } });
+  } catch {}
+}
 
-    for (const [playerId, req] of activeTeleports.entries()) {
-      if (!req.player?.isValid) {
-        cleanUpReq(req, false);
-        continue;
-      }
+function endTrip(trip, setCooldown = true) {
+  trips.delete(trip.playerId);
+  if (setCooldown) recentTeleports.set(trip.playerId, Date.now() + COOLDOWN_MS);
+}
 
-      let currentLoc;
-      try {
-        currentLoc = req.player.location;
-      } catch {
-        cleanUpReq(req, false);
-        continue;
-      }
+function settlePlayer(player) {
+  player.setDynamicProperty(RETURN_PROPERTY, undefined);
+  setFrozen(player, false);
+  fadeScreen(player, 0);
+}
 
-      const dist = Math.sqrt(
-        Math.pow(currentLoc.x - req.startLoc.x, 2) +
-        Math.pow(currentLoc.y - req.startLoc.y, 2) +
-        Math.pow(currentLoc.z - req.startLoc.z, 2)
-      );
+function sendBack(player, back) {
+  player.addEffect('slow_falling', 60, { showParticles: false });
+  player.teleport(
+    { x: back.x, y: back.y, z: back.z },
+    {
+      dimension: world.getDimension(back.dimension),
+      rotation: { x: back.rx, y: back.ry },
+      keepVelocity: false,
+      forceProvidedPositionOnDimensionChange: true,
+    },
+  );
+  settlePlayer(player);
+}
 
-      if (dist > 0.75 && !req.canceled) {
-        req.canceled = true;
-        try {
-          req.player.sendMessage('§cTeleport canceled because you moved');
-          req.player.playSound('note.bass');
-        } catch {}
-        cleanUpReq(req, true);
-        continue;
-      }
-
-      if (req.ticks >= 100) {
-        const chunkReady = isAreaLoaded(req);
-        if (!chunkReady && !req.tickingAreaFailed && req.ticks < 200) {
-          if (!req.notifiedWaitingChunk) {
-            req.notifiedWaitingChunk = true;
-            try {
-              req.player.sendMessage('§eWaiting for destination chunk to load');
-            } catch {}
-          }
-          req.ticks += 10;
-          continue;
-        }
-
-        if (!req.canceled) {
-          let finalBlock;
-          try {
-            finalBlock = req.dimension.getBlock({ x: req.targetX, y: req.targetY, z: req.targetZ });
-          } catch {}
-
-          if (!finalBlock) {
-            try {
-              req.player.sendMessage(
-                req.tickingAreaFailed
-                  ? '§cCould not load destination chunk (ticking area limit reached)'
-                  : '§cDestination chunk failed to load in time',
-              );
-              req.player.playSound('note.bass');
-            } catch {}
-          } else if (finalBlock.typeId !== 'minecraft:lodestone') {
-            try {
-              req.player.sendMessage('§cThe bound lodestone no longer exists');
-              req.player.playSound('note.bass');
-            } catch {}
-          } else {
-            const targetLoc = findSafeLodestoneSpot(
-              req.dimension,
-              req.targetX,
-              req.targetY,
-              req.targetZ,
-            );
-            if (!targetLoc) {
-              try {
-                req.player.sendMessage('§cNo safe landing spot found near the bound lodestone');
-                req.player.playSound('note.bass');
-              } catch {}
-            } else {
-              const targetDim = req.dimension;
-              const player = req.player;
-              const wasRiding = dismountIfRiding(player);
-              const execTeleport = () => {
-                try {
-                  player.teleport(targetLoc, { dimension: targetDim, keepVelocity: false });
-                  player.playSound('mob.endermen.portal');
-                } catch (err) {
-                  try {
-                    player.sendMessage('§cFailed to teleport to lodestone');
-                    player.playSound('note.bass');
-                  } catch {}
-                }
-              };
-              if (wasRiding) {
-                system.run(execTeleport);
-              } else {
-                execTeleport();
-              }
-            }
-          }
-        }
-        cleanUpReq(req, true);
-        continue;
-      }
-
-      if (!req.canceled) {
-        if (req.ticks % 20 === 0) {
-          try {
-            req.player.playSound('random.click');
-          } catch {}
-        }
-        try {
-          req.player.dimension.spawnParticle('minecraft:shriek_particle', {
-            x: req.startLoc.x,
-            y: req.startLoc.y + 0.1,
-            z: req.startLoc.z,
-          });
-        } catch {}
-      }
-
-      req.ticks += 10;
-    }
+function recoverPlayer(player) {
+  if (trips.has(player.id)) return;
+  try {
+    const back = player.getDynamicProperty(RETURN_PROPERTY);
+    if (typeof back === 'string') sendBack(player, JSON.parse(back));
   } catch (err) {
-    console.warn('LODESTONE INTERVAL CRASH: ' + err);
-  }
-}, 10);
-
-function cleanUpReq(req, setCooldown = true) {
-  if (req.hasTickingArea && req.tickingAreaName) {
-    removeAreaById(req.tickingAreaName);
-  }
-  activeTeleports.delete(req.playerId);
-  if (setCooldown) {
-    recentTeleports.set(req.playerId, Date.now() + 5000);
+    console.warn('LODESTONE RECOVERY: ' + err);
   }
 }
 
+function failTrip(trip, message) {
+  const { player } = trip;
+  if (trip.back) sendBack(player, trip.back);
+  notifyPlayer(player, message, 'note.bass', 0);
+  endTrip(trip);
+}
+
+function unbindCompasses(player, trip) {
+  const { x, y, z } = trip.target;
+  const container = player.getComponent('minecraft:inventory')?.container;
+  const equippable = player.getComponent('minecraft:equippable');
+  const unbind = (item, put) => {
+    if (item?.typeId !== COMPASS) return;
+    const match = parseCoordMatch(item);
+    if (!match || Number(match[1]) !== x || Number(match[2]) !== y || Number(match[3]) !== z) return;
+    if (match[4] && match[4] !== trip.dimension.id) return;
+    item.setLore(item.getLore().filter((line) => !COORD_REGEX.test(line)));
+    put(item);
+  };
+  for (let slot = 0; slot < (container?.size ?? 0); slot++) {
+    unbind(container.getItem(slot), (item) => container.setItem(slot, item));
+  }
+  unbind(equippable?.getEquipment(EquipmentSlot.Offhand), (item) => equippable.setEquipment(EquipmentSlot.Offhand, item));
+}
+
+function land(trip) {
+  const { player, dimension, target } = trip;
+  if (dimension.getBlock(target).typeId !== LODESTONE) {
+    unbindCompasses(player, trip);
+    failTrip(trip, '§cThe bound lodestone no longer exists');
+    return;
+  }
+  const spot = findSafeLodestoneSpot(dimension, target.x, target.y, target.z);
+  if (!spot) {
+    failTrip(trip, '§cNo safe landing spot found near the bound lodestone');
+    return;
+  }
+  player.addEffect('slow_falling', 20, { showParticles: false });
+  player.teleport(spot, {
+    dimension,
+    facingLocation: { x: target.x + 0.5, y: target.y + 0.5, z: target.z + 0.5 },
+    keepVelocity: false,
+    forceProvidedPositionOnDimensionChange: true,
+  });
+  if (trip.back) settlePlayer(player);
+  player.playSound('mob.endermen.portal');
+  endTrip(trip);
+}
+
+function holdAbove(trip) {
+  const { player, dimension, hold } = trip;
+  player.addEffect('slow_falling', 60, { showParticles: false });
+  const at = player.location;
+  const elsewhere = player.dimension.id !== dimension.id;
+  const strayed = elsewhere || Math.hypot(at.x - hold.x, at.y - hold.y, at.z - hold.z) > 1;
+  if (!strayed || (elsewhere && system.currentTick - trip.sentAt < RESEND_TICKS)) return;
+  trip.sentAt = system.currentTick;
+  player.teleport(hold, { dimension, keepVelocity: false, forceProvidedPositionOnDimensionChange: true });
+}
+
+function departToLoad(trip) {
+  const { player, dimension, target } = trip;
+  const rotation = player.getRotation();
+  const { x, y, z } = player.location;
+  trip.back = { x, y, z, dimension: player.dimension.id, rx: rotation.x, ry: rotation.y };
+  player.setDynamicProperty(RETURN_PROPERTY, JSON.stringify(trip.back));
+  setFrozen(player, true);
+  fadeScreen(player, 9);
+  trip.hold = { x: target.x + 0.5, y: dimension.heightRange.max + HOLD_ABOVE, z: target.z + 0.5 };
+  trip.sentAt = -RESEND_TICKS;
+  trip.ticks = 0;
+  holdAbove(trip);
+}
+
+function countDown(trip) {
+  const { player, start } = trip;
+  const at = player.location;
+  if (Math.hypot(at.x - start.x, at.y - start.y, at.z - start.z) > 0.75) {
+    failTrip(trip, '§cTeleport canceled because you moved');
+    return;
+  }
+  if (trip.ticks < COUNTDOWN_TICKS) {
+    if (trip.ticks % 20 === 0) player.playSound('random.click');
+    if (trip.ticks % 10 === 0) {
+      player.dimension.spawnParticle('minecraft:shriek_particle', { x: start.x, y: start.y + 0.1, z: start.z });
+    }
+    return;
+  }
+  if (isDimensionLockedForTeleport(trip.dimension.id)) {
+    failTrip(trip, '§cTarget dimension is locked');
+    return;
+  }
+  if (dismountIfRiding(player)) {
+    trip.start = { ...player.location };
+    return;
+  }
+  if (isDestinationLoaded(trip)) land(trip);
+  else departToLoad(trip);
+}
+
+function updateTrip(trip) {
+  if (!trip.player?.isValid) {
+    endTrip(trip, false);
+    return;
+  }
+  trip.ticks += STEP_TICKS;
+  if (!trip.hold) {
+    countDown(trip);
+    return;
+  }
+  if (isDestinationLoaded(trip)) land(trip);
+  else if (trip.ticks >= LOAD_LIMIT_TICKS) failTrip(trip, '§cThe destination did not load in time');
+  else holdAbove(trip);
+}
+
+system.runInterval(() => {
+  for (const trip of [...trips.values()]) {
+    try {
+      updateTrip(trip);
+    } catch (err) {
+      console.warn('LODESTONE TELEPORT: ' + err);
+      try {
+        failTrip(trip, '§cFailed to teleport to lodestone');
+      } catch {
+        endTrip(trip, false);
+      }
+    }
+  }
+}, STEP_TICKS);
+
+world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
+  if (initialSpawn) recoverPlayer(player);
+});
+
+system.runTimeout(() => {
+  removeOldTickingAreas();
+  for (const player of world.getAllPlayers()) recoverPlayer(player);
+}, 10);
+
 world.afterEvents.playerLeave.subscribe(({ playerId }) => {
-  const idx = tpQueue.findIndex((q) => q.playerId === playerId);
-  if (idx !== -1) tpQueue.splice(idx, 1);
-
-  const req = activeTeleports.get(playerId);
-  if (req) cleanUpReq(req, false);
-
+  trips.delete(playerId);
   recentTeleports.delete(playerId);
   noticeCooldowns.delete(playerId);
   pendingUseTick.delete(playerId);
-  pruneOrphanTickingAreas();
 });

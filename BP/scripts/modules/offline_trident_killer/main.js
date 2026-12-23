@@ -39,8 +39,12 @@ const EQUIPMENT_SLOTS = [
   EquipmentSlot.Mainhand,
   EquipmentSlot.Offhand
 ];
+const trackedThrowers = new Map();
+let initialized = false;
 
 export function initTridentTracker() {
+  if (initialized) return;
+  initialized = true;
   world.afterEvents.entitySpawn.subscribe(onTridentSpawn);
   world.afterEvents.entityDie.subscribe(onEntityDie);
 }
@@ -70,11 +74,19 @@ export async function openOfflineTridentKillerMenu(player) {
 }
 
 function isEnabled() {
-  return world.getDynamicProperty(ENABLED_PROPERTY) ?? true;
+  try {
+    return world.getDynamicProperty(ENABLED_PROPERTY) ?? true;
+  } catch (e) {
+    return true;
+  }
 }
 
 function isDebug() {
-  return world.getDynamicProperty(DEBUG_PROPERTY) ?? false;
+  try {
+    return world.getDynamicProperty(DEBUG_PROPERTY) ?? false;
+  } catch (e) {
+    return false;
+  }
 }
 
 function getLooterRange() {
@@ -82,40 +94,68 @@ function getLooterRange() {
 }
 
 function onTridentSpawn(event) {
-  if (!isEnabled()) return;
-
   const entity = event.entity;
-  if (entity.typeId !== 'minecraft:thrown_trident') return;
-
   try {
-    const owner = entity.getComponent('minecraft:projectile')?.owner;
-    if (owner?.typeId !== 'minecraft:player') return;
-
-    entity.setDynamicProperty(THROWER_ID_PROPERTY, owner.id);
-  } catch (e) {}
+    if (entity.typeId !== 'minecraft:thrown_trident') return;
+  } catch (e) {
+    return;
+  }
+  let attempts = 0;
+  const tagThrower = () => {
+    try {
+      if (!entity.isValid) return;
+      const owner = entity.getComponent('minecraft:projectile')?.owner;
+      if (owner?.typeId === 'minecraft:player') {
+        const record = { id: owner.id, name: owner.name };
+        trackedThrowers.set(entity.id, record);
+        while (trackedThrowers.size > 2048) trackedThrowers.delete(trackedThrowers.keys().next().value);
+        for (const [key, value] of [[THROWER_ID_PROPERTY, record.id], [LEGACY_THROWER_ID_PROPERTY, record.id], [LEGACY_THROWER_NAME_PROPERTY, record.name]]) {
+          try {
+            entity.setDynamicProperty(key, value);
+          } catch (e) {
+            if (isDebug()) console.warn(`${PREFIX} Could not save ${key} on a thrown trident: ${e}`);
+          }
+        }
+        return;
+      }
+    } catch (e) {
+      if (isDebug()) console.warn(`${PREFIX} Could not tag a thrown trident: ${e}`);
+    }
+    if (attempts++ < 8) system.runTimeout(tagThrower, 1);
+  };
+  system.runTimeout(tagThrower, 1);
 }
 
 function onEntityDie(event) {
   if (!isEnabled()) return;
 
   const { deadEntity, damageSource } = event;
-
-  const trident = damageSource.damagingProjectile;
-  if (trident?.typeId !== 'minecraft:thrown_trident') return;
-
-  let isThrowerOnline;
+  let trident;
   try {
-    isThrowerOnline = checkThrowerOnline(trident);
+    trident = damageSource?.damagingProjectile;
   } catch (e) {
     return;
   }
+  const tridentId = entityId(trident);
+  const cached = tridentId && trackedThrowers.get(tridentId);
+  try {
+    if (trident?.typeId !== 'minecraft:thrown_trident' && !cached) return;
+  } catch (e) {
+    if (!cached) return;
+  }
+
+  const isThrowerOnline = checkThrowerOnline(trident, cached);
 
   if (isThrowerOnline !== false) return;
+  if (tridentId) trackedThrowers.delete(tridentId);
   if (!world.gameRules.doMobLoot) return;
 
   const dimension = deadEntity.dimension;
   const location = deadEntity.location;
-  const tridentLocation = trident.isValid ? trident.location : location;
+  let tridentLocation = location;
+  try {
+    if (trident?.isValid) tridentLocation = trident.location;
+  } catch (e) {}
   const mob = snapshotMob(deadEntity);
 
   const xpAmount = calculateXp(deadEntity, mob);
@@ -138,15 +178,39 @@ function onEntityDie(event) {
   }
 }
 
-function checkThrowerOnline(trident) {
-  const throwerId = trident.getDynamicProperty(THROWER_ID_PROPERTY) ?? trident.getDynamicProperty(LEGACY_THROWER_ID_PROPERTY);
+function entityId(entity) {
+  try {
+    return entity?.id;
+  } catch (e) {
+    return undefined;
+  }
+}
+
+function propertyOf(entity, name) {
+  try {
+    return entity?.getDynamicProperty(name);
+  } catch (e) {
+    return undefined;
+  }
+}
+
+function checkThrowerOnline(trident, cached) {
+  const throwerId = propertyOf(trident, THROWER_ID_PROPERTY) ?? propertyOf(trident, LEGACY_THROWER_ID_PROPERTY) ?? cached?.id;
   if (throwerId) {
-    return world.getAllPlayers().some((p) => p.id === throwerId);
+    try {
+      return world.getAllPlayers().some((p) => p.id === throwerId);
+    } catch (e) {
+      return undefined;
+    }
   }
 
-  const throwerName = trident.getDynamicProperty(LEGACY_THROWER_NAME_PROPERTY);
+  const throwerName = propertyOf(trident, LEGACY_THROWER_NAME_PROPERTY) ?? cached?.name;
   if (throwerName) {
-    return world.getAllPlayers().some((p) => p.name === throwerName);
+    try {
+      return world.getAllPlayers().some((p) => p.name === throwerName);
+    } catch (e) {
+      return undefined;
+    }
   }
 
   return undefined;
