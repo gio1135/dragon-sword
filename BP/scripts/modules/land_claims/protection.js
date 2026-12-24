@@ -748,7 +748,7 @@ world.beforeEvents.playerInteractWithEntity.subscribe((ev) => {
   const ownerData = claim.getOwnerData(ClaimManager.database);
   const isOwner = ownerData && ownerData.id === player.id;
 
-  const isBoatOrRaft = target.typeId.includes('boat') || target.typeId.includes('raft');
+  const isBoat = target.typeId === 'minecraft:boat' || target.typeId === 'minecraft:chest_boat';
   const isContainerEntity = target.typeId.includes('chest') || target.typeId.includes('hopper');
 
   if (isUtilityEntity(target.typeId)) {
@@ -760,7 +760,7 @@ world.beforeEvents.playerInteractWithEntity.subscribe((ev) => {
     if (!allowUtility) {
       cancelled = true;
       notify(player, 'Entities are protected in this claim');
-    } else if (isContainerEntity && (!isBoatOrRaft || player.isSneaking)) {
+    } else if (isContainerEntity && (!isBoat || player.isSneaking)) {
       if (
         !claim.hasPermission(
           PermissionTypes.OPEN_CONTAINERS,

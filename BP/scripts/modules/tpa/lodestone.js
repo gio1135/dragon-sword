@@ -2,6 +2,7 @@ import { world, system, EquipmentSlot, InputPermissionCategory } from '@minecraf
 import { DS } from '../../core/ds.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
 import { DimensionLock } from '../dimension_lock/main.js';
+import { canStandAt, hasHazardNearCandidate } from '../../core/safe_spot.js';
 
 const trips = new Map();
 const recentTeleports = new Map();
@@ -15,73 +16,17 @@ const OLD_AREA_PREFIX = 'lode_';
 const COORD_REGEX = /(?:§.)*(-?\d+),\s*(-?\d+),\s*(-?\d+)(?:\s*\[(.*?)\])?/;
 const SAFE_SEARCH_RADIUS = 3;
 const LOAD_MARGIN = 4;
-const STEP_TICKS = 5;
-const COUNTDOWN_TICKS = 100;
+const STEP_TICKS = 2;
+const BLACKOUT_TICKS = 90;
+const FADE_HOLD_SECONDS = 10;
+const FADE_REFRESH_TICKS = 40;
+const FADE_OUT_SECONDS = 0.5;
+const SETTLE_TICKS = 10;
+const SETTLE_LIMIT_TICKS = 60;
 const LOAD_LIMIT_TICKS = 300;
 const RESEND_TICKS = 100;
 const HOLD_ABOVE = 8;
 const COOLDOWN_MS = 5000;
-
-const HAZARD_BLOCKS = new Set([
-  'minecraft:lava',
-  'minecraft:flowing_lava',
-  'minecraft:campfire',
-  'minecraft:soul_campfire',
-  'minecraft:magma',
-  'minecraft:cactus',
-  'minecraft:fire',
-  'minecraft:soul_fire',
-  'minecraft:sweet_berry_bush',
-  'minecraft:wither_rose',
-  'minecraft:powder_snow',
-]);
-
-const NON_SUPPORTIVE_BLOCKS = new Set([
-  'minecraft:short_grass',
-  'minecraft:tall_grass',
-  'minecraft:fern',
-  'minecraft:large_fern',
-  'minecraft:deadbush',
-  'minecraft:seagrass',
-  'minecraft:kelp',
-  'minecraft:vine',
-  'minecraft:glow_lichen',
-  'minecraft:sculk_vein',
-  'minecraft:web',
-  'minecraft:rail',
-  'minecraft:golden_rail',
-  'minecraft:detector_rail',
-  'minecraft:activator_rail',
-  'minecraft:torch',
-  'minecraft:soul_torch',
-  'minecraft:redstone_torch',
-  'minecraft:lever',
-  'minecraft:tripwire',
-  'minecraft:trip_wire',
-  'minecraft:reeds',
-  'minecraft:brown_mushroom',
-  'minecraft:red_mushroom',
-  'minecraft:dandelion',
-  'minecraft:poppy',
-  'minecraft:blue_orchid',
-  'minecraft:allium',
-  'minecraft:azure_bluet',
-  'minecraft:red_tulip',
-  'minecraft:orange_tulip',
-  'minecraft:white_tulip',
-  'minecraft:pink_tulip',
-  'minecraft:oxeye_daisy',
-  'minecraft:cornflower',
-  'minecraft:lily_of_the_valley',
-  'minecraft:sunflower',
-  'minecraft:lilac',
-  'minecraft:rose_bush',
-  'minecraft:peony',
-  'minecraft:pink_petals',
-  'minecraft:waterlily',
-  'minecraft:bamboo_sapling',
-  'minecraft:scaffolding',
-]);
 
 const CANDIDATE_OFFSETS = (() => {
   const list = [];
@@ -100,62 +45,6 @@ const CANDIDATE_OFFSETS = (() => {
   return list;
 })();
 
-const BLOCKING_NON_SUPPORTIVE = new Set([
-  'minecraft:web',
-  'minecraft:scaffolding',
-  'minecraft:seagrass',
-  'minecraft:kelp',
-  'minecraft:waterlily',
-  'minecraft:tripwire',
-  'minecraft:trip_wire',
-]);
-
-function isPassable(block) {
-  if (block.isAir) return true;
-  if (block.isLiquid || block.isWaterlogged || BLOCKING_NON_SUPPORTIVE.has(block.typeId)) return false;
-  return NON_SUPPORTIVE_BLOCKS.has(block.typeId);
-}
-
-function isNonSupportiveType(typeId) {
-  if (NON_SUPPORTIVE_BLOCKS.has(typeId)) return true;
-  return (
-    typeId.endsWith('_sapling') ||
-    typeId.endsWith('_button') ||
-    typeId.endsWith('_banner') ||
-    typeId.endsWith('_sign') ||
-    typeId.endsWith('_pressure_plate') ||
-    typeId.endsWith('_coral') ||
-    typeId.endsWith('_coral_fan')
-  );
-}
-
-function getSafeBlock(dimension, x, y, z) {
-  try {
-    return dimension.getBlock({ x, y, z });
-  } catch {
-    return undefined;
-  }
-}
-
-function hasHazardNearCandidate(dimension, fx, fy, fz, minY, maxY, checkDiagonals) {
-  const aboveHead = fy + 2 <= maxY ? getSafeBlock(dimension, fx, fy + 2, fz) : undefined;
-  if (aboveHead && HAZARD_BLOCKS.has(aboveHead.typeId)) return true;
-
-  const yLevels = [fy - 1, fy, fy + 1];
-  for (let ox = -1; ox <= 1; ox++) {
-    for (let oz = -1; oz <= 1; oz++) {
-      if (ox === 0 && oz === 0) continue;
-      if (!checkDiagonals && ox !== 0 && oz !== 0) continue;
-      for (const ny of yLevels) {
-        if (ny < minY || ny > maxY) continue;
-        const nb = getSafeBlock(dimension, fx + ox, ny, fz + oz);
-        if (nb && HAZARD_BLOCKS.has(nb.typeId)) return true;
-      }
-    }
-  }
-  return false;
-}
-
 function findSafeLodestoneSpot(dimension, targetX, targetY, targetZ) {
   let minY = -64;
   let maxY = 319;
@@ -172,13 +61,7 @@ function findSafeLodestoneSpot(dimension, targetX, targetY, targetZ) {
     const fz = targetZ + offset.dz;
     if (fy - 1 < minY || fy + 1 > maxY) continue;
 
-    const ground = getSafeBlock(dimension, fx, fy - 1, fz);
-    if (!ground || ground.isAir || ground.isLiquid) continue;
-    if (HAZARD_BLOCKS.has(ground.typeId) || isNonSupportiveType(ground.typeId)) continue;
-
-    const feet = getSafeBlock(dimension, fx, fy, fz);
-    const head = getSafeBlock(dimension, fx, fy + 1, fz);
-    if (!feet || !head || !isPassable(feet) || !isPassable(head)) continue;
+    if (!canStandAt(dimension, fx, fy, fz)) continue;
 
     if (!hasHazardNearCandidate(dimension, fx, fy, fz, minY, maxY, false)) {
       if (!hasHazardNearCandidate(dimension, fx, fy, fz, minY, maxY, true)) {
@@ -311,10 +194,13 @@ function tryTeleport(player, itemStack) {
       dimension: targetDim,
       target: { x: targetX, y: targetY, z: targetZ },
       start: { ...player.location },
-      ticks: 0,
+      startedAt: system.currentTick,
+      clicks: 0,
       hold: null,
       back: null,
+      landing: null,
     });
+    fadeScreen(player, BLACKOUT_TICKS / 20, FADE_HOLD_SECONDS);
     player.sendMessage('§eTeleporting in 5 seconds');
   });
 
@@ -427,12 +313,22 @@ function dismountIfRiding(player) {
 
 function setFrozen(player, frozen) {
   player.inputPermissions.setPermissionCategory(InputPermissionCategory.Movement, !frozen);
+  player.inputPermissions.setPermissionCategory(InputPermissionCategory.Camera, !frozen);
 }
 
-function fadeScreen(player, holdTime) {
+function fadeScreen(player, fadeInTime, holdTime) {
   try {
-    player.camera.fade({ fadeTime: { fadeInTime: holdTime ? 0.25 : 0, holdTime, fadeOutTime: 0.5 } });
+    player.camera.fade({
+      fadeColor: { red: 0, green: 0, blue: 0 },
+      fadeTime: { fadeInTime, holdTime, fadeOutTime: FADE_OUT_SECONDS },
+    });
   } catch {}
+}
+
+function keepBlack(trip) {
+  if (system.currentTick - trip.fadedAt < FADE_REFRESH_TICKS) return;
+  trip.fadedAt = system.currentTick;
+  fadeScreen(trip.player, 0, FADE_HOLD_SECONDS);
 }
 
 function endTrip(trip, setCooldown = true) {
@@ -441,9 +337,9 @@ function endTrip(trip, setCooldown = true) {
 }
 
 function settlePlayer(player) {
-  player.setDynamicProperty(RETURN_PROPERTY, undefined);
   setFrozen(player, false);
-  fadeScreen(player, 0);
+  player.setDynamicProperty(RETURN_PROPERTY, undefined);
+  fadeScreen(player, 0, 0);
 }
 
 function sendBack(player, back) {
@@ -473,6 +369,7 @@ function recoverPlayer(player) {
 function failTrip(trip, message) {
   const { player } = trip;
   if (trip.back) sendBack(player, trip.back);
+  else fadeScreen(player, 0, 0);
   notifyPlayer(player, message, 'note.bass', 0);
   endTrip(trip);
 }
@@ -514,7 +411,23 @@ function land(trip) {
     keepVelocity: false,
     forceProvidedPositionOnDimensionChange: true,
   });
-  if (trip.back) settlePlayer(player);
+  const rotation = player.getRotation();
+  setReturnPoint(trip, { ...spot, dimension: dimension.id, rx: rotation.x, ry: rotation.y });
+  trip.landing = spot;
+  trip.landedAt = system.currentTick;
+}
+
+function settleTrip(trip) {
+  const { player, dimension, landing } = trip;
+  const waited = system.currentTick - trip.landedAt;
+  if (waited < SETTLE_TICKS) return;
+  const at = player.location;
+  const arrived =
+    player.dimension.id === dimension.id &&
+    Math.hypot(at.x - landing.x, at.y - landing.y, at.z - landing.z) <= 1.5 &&
+    player.isOnGround;
+  if (!arrived && waited < SETTLE_LIMIT_TICKS) return;
+  settlePlayer(player);
   player.playSound('mob.endermen.portal');
   endTrip(trip);
 }
@@ -530,18 +443,30 @@ function holdAbove(trip) {
   player.teleport(hold, { dimension, keepVelocity: false, forceProvidedPositionOnDimensionChange: true });
 }
 
+function setReturnPoint(trip, point) {
+  trip.back = point;
+  trip.player.setDynamicProperty(RETURN_PROPERTY, JSON.stringify(point));
+}
+
 function departToLoad(trip) {
-  const { player, dimension, target } = trip;
-  const rotation = player.getRotation();
-  const { x, y, z } = player.location;
-  trip.back = { x, y, z, dimension: player.dimension.id, rx: rotation.x, ry: rotation.y };
-  player.setDynamicProperty(RETURN_PROPERTY, JSON.stringify(trip.back));
-  setFrozen(player, true);
-  fadeScreen(player, 9);
+  const { dimension, target } = trip;
   trip.hold = { x: target.x + 0.5, y: dimension.heightRange.max + HOLD_ABOVE, z: target.z + 0.5 };
   trip.sentAt = -RESEND_TICKS;
-  trip.ticks = 0;
   holdAbove(trip);
+}
+
+function blackOut(trip) {
+  const { player } = trip;
+  dismountIfRiding(player);
+  const rotation = player.getRotation();
+  const { x, y, z } = player.location;
+  setReturnPoint(trip, { x, y, z, dimension: player.dimension.id, rx: rotation.x, ry: rotation.y });
+  setFrozen(player, true);
+  trip.blackAt = system.currentTick;
+  trip.fadedAt = -FADE_REFRESH_TICKS;
+  keepBlack(trip);
+  if (isDestinationLoaded(trip)) land(trip);
+  else departToLoad(trip);
 }
 
 function countDown(trip) {
@@ -551,10 +476,11 @@ function countDown(trip) {
     failTrip(trip, '§cTeleport canceled because you moved');
     return;
   }
-  if (trip.ticks < COUNTDOWN_TICKS) {
-    if (trip.ticks % 20 === 0) player.playSound('random.click');
-    if (trip.ticks % 10 === 0) {
-      player.dimension.spawnParticle('minecraft:shriek_particle', { x: start.x, y: start.y + 0.1, z: start.z });
+  const elapsed = system.currentTick - trip.startedAt;
+  if (elapsed < BLACKOUT_TICKS) {
+    if (elapsed >= trip.clicks * 20) {
+      trip.clicks++;
+      player.playSound('random.click');
     }
     return;
   }
@@ -562,12 +488,7 @@ function countDown(trip) {
     failTrip(trip, '§cTarget dimension is locked');
     return;
   }
-  if (dismountIfRiding(player)) {
-    trip.start = { ...player.location };
-    return;
-  }
-  if (isDestinationLoaded(trip)) land(trip);
-  else departToLoad(trip);
+  blackOut(trip);
 }
 
 function updateTrip(trip) {
@@ -575,13 +496,14 @@ function updateTrip(trip) {
     endTrip(trip, false);
     return;
   }
-  trip.ticks += STEP_TICKS;
-  if (!trip.hold) {
+  if (!trip.back) {
     countDown(trip);
     return;
   }
-  if (isDestinationLoaded(trip)) land(trip);
-  else if (trip.ticks >= LOAD_LIMIT_TICKS) failTrip(trip, '§cThe destination did not load in time');
+  keepBlack(trip);
+  if (trip.landing) settleTrip(trip);
+  else if (isDestinationLoaded(trip)) land(trip);
+  else if (system.currentTick - trip.blackAt >= LOAD_LIMIT_TICKS) failTrip(trip, '§cThe destination did not load in time');
   else holdAbove(trip);
 }
 
