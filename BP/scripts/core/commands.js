@@ -6,11 +6,9 @@ import {
   CustomCommandParamType
 } from '@minecraft/server';
 import { ClaimUI } from '../modules/land_claims/ui.js';
-import { ClaimManager } from '../modules/land_claims/manager.js';
+import { handleStuck } from '../modules/land_claims/stuck.js';
 import { handleShovelInteraction } from '../modules/land_claims/main.js';
 import { highlightManager } from '../modules/vein_mining/highlight.js';
-import { Utils } from './utils.js';
-import { FeatureFlags } from './feature_flags.js';
 
 system.beforeEvents.startup.subscribe(({ customCommandRegistry }) => {
   const registerPlayerCommand = (name, description, callback, optionalParams = []) => {
@@ -96,48 +94,6 @@ system.beforeEvents.startup.subscribe(({ customCommandRegistry }) => {
   registerPlayerCommand('32k:veinminer', 'Toggle vein mining on or off', handleVein, veinOptional);
   registerPlayerCommand('32k:vm', 'Toggle vein mining on or off', handleVein, veinOptional);
   registerPlayerCommand('32k:v', 'Toggle vein mining on or off', handleVein, veinOptional);
-
-  const handleStuck = (player) => {
-    if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.LAND_CLAIMS)) {
-      player.playSound('note.bass');
-      return;
-    }
-    const claims = ClaimManager.getClaimsAt(player.location);
-    if (claims.length === 0) {
-      player.playSound('note.bass');
-      return;
-    }
-    const loc = player.location;
-    const dim = player.dimension;
-    const candidates = [];
-    for (const claim of claims) {
-      const minX = Math.min(claim.start.x, claim.end.x);
-      const maxX = Math.max(claim.start.x, claim.end.x);
-      const minZ = Math.min(claim.start.z, claim.end.z);
-      const maxZ = Math.max(claim.start.z, claim.end.z);
-      const x = Math.floor(loc.x);
-      const z = Math.floor(loc.z);
-      candidates.push(
-        { x: minX - 4, z },
-        { x: maxX + 5, z },
-        { x, z: minZ - 4 },
-        { x, z: maxZ + 5 }
-      );
-    }
-    for (const candidate of candidates) {
-      const target = {
-        x: candidate.x + 0.5,
-        y: Math.floor(loc.y),
-        z: candidate.z + 0.5
-      };
-      const safe = Utils.findSafeLocation(dim, target);
-      if (ClaimManager.getClaimsAt(safe).length === 0) {
-        player.teleport(safe, { dimension: dim });
-        return;
-      }
-    }
-    player.playSound('note.bass');
-  };
 
   registerPlayerCommand('32k:stuck', 'Teleport out of a claim', handleStuck);
 });

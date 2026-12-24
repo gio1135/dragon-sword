@@ -76,5 +76,11 @@ export const MODULES = [
     name: 'Keep inventory',
     featureToggle: { defaultEnabled: true },
     adminUI: null,
+  },
+  {
+    id: 'sprint_jump',
+    name: 'Sprint jump boost',
+    featureToggle: { defaultEnabled: true },
+    adminUI: null,
   }
 ];
