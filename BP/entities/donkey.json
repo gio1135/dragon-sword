@@ -271,7 +271,9 @@
               0.925,
               -0.2
             ]
-          }
+          },
+          "on_rider_enter_event": "32k:unpark",
+          "on_rider_exit_event": "32k:park"
         },
         "minecraft:behavior.player_ride_tamed": {},
         "minecraft:inventory": {
@@ -469,6 +471,26 @@
         "minecraft:is_saddled": {},
         "minecraft:input_ground_controlled": {},
         "minecraft:can_power_jump": {}
+      },
+      "32k:parked": {
+        "minecraft:behavior.timer_flag_1": {
+          "priority": 6,
+          "control_flags": [
+            "move"
+          ],
+          "duration_range": {
+            "min": 300.0,
+            "max": 300.0
+          }
+        },
+        "minecraft:timer": {
+          "looping": false,
+          "time": 300.0,
+          "time_down_event": {
+            "event": "32k:unpark",
+            "target": "self"
+          }
+        }
       }
     },
     "components": {
@@ -620,16 +642,16 @@
         ]
       },
       "minecraft:behavior.random_stroll": {
-        "priority": 6,
+        "priority": 7,
         "speed_multiplier": 0.7
       },
       "minecraft:behavior.look_at_player": {
-        "priority": 7,
+        "priority": 8,
         "look_distance": 6.0,
         "probability": 0.02
       },
       "minecraft:behavior.random_look_around": {
-        "priority": 8
+        "priority": 9
       },
       "minecraft:physics": {},
       "minecraft:pushable_by_entity": {
@@ -761,6 +783,20 @@
         "remove": {
           "component_groups": [
             "minecraft:donkey_saddled"
+          ]
+        }
+      },
+      "32k:park": {
+        "add": {
+          "component_groups": [
+            "32k:parked"
+          ]
+        }
+      },
+      "32k:unpark": {
+        "remove": {
+          "component_groups": [
+            "32k:parked"
           ]
         }
       }
