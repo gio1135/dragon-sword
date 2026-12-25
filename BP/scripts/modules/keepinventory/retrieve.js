@@ -105,6 +105,13 @@ world.afterEvents.playerLeave.subscribe(({ playerId }) => {
   NOTIFY_COOLDOWNS.delete(playerId);
 });
 
+function tryEquip(equippable, slot, item) {
+  try {
+    equippable.setEquipment(slot, item);
+  } catch {}
+  return equippable.getEquipment(slot)?.typeId === item.typeId;
+}
+
 function collect(player, allay) {
   if (!allay?.isValid) return;
   if (COLLECTING_ALLAYS.has(allay.id)) return;
@@ -139,25 +146,41 @@ function collect(player, allay) {
     if (equippable) {
       const offhand = storage.getItem(OFFHAND_SLOT);
       if (offhand && !equippable.getEquipment(EquipmentSlot.Offhand)) {
-        equippable.setEquipment(EquipmentSlot.Offhand, offhand);
-        storage.setItem(OFFHAND_SLOT, undefined);
+        if (tryEquip(equippable, EquipmentSlot.Offhand, offhand)) {
+          storage.setItem(OFFHAND_SLOT, undefined);
+        }
       }
 
       for (const entry of ARMOR_SLOTS_CONFIG) {
         const armor = storage.getItem(entry.containerSlot);
         if (armor && !equippable.getEquipment(entry.slot)) {
-          equippable.setEquipment(entry.slot, armor);
-          storage.setItem(entry.containerSlot, undefined);
+          if (tryEquip(equippable, entry.slot, armor)) {
+            storage.setItem(entry.containerSlot, undefined);
+          }
         }
       }
     }
 
+    let undelivered = 0;
     for (let slot = 0; slot < storage.size; slot++) {
       const item = storage.getItem(slot);
       if (!item) continue;
-      storage.setItem(slot, undefined);
-      const leftover = inventory.addItem(item);
-      if (leftover) player.dimension.spawnItem(leftover, player.location);
+      try {
+        const leftover = inventory.addItem(item);
+        storage.setItem(slot, leftover);
+        if (leftover) {
+          player.dimension.spawnItem(leftover, player.location);
+          storage.setItem(slot, undefined);
+        }
+      } catch (e) {
+        undelivered++;
+        console.warn(`[DS] Could not return ${item.typeId} to ${player.name}: ${e}`);
+      }
+    }
+
+    if (undelivered > 0) {
+      player.sendMessage('§cSome items could not be returned. Interact with the soul allay to try again');
+      return;
     }
 
     releaseAllay(allay);
@@ -173,8 +196,8 @@ export function releaseAllay(allay) {
     for (let slot = 0; slot < storage.size; slot++) {
       const item = storage.getItem(slot);
       if (!item) continue;
-      storage.setItem(slot, undefined);
       if (!isJadeMarker(item)) dimension.spawnItem(item, location);
+      storage.setItem(slot, undefined);
     }
   }
 

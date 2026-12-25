@@ -462,7 +462,7 @@
       "minecraft:mob_effect": {
         "mob_effect": "fire_resistance",
         "ambient": true,
-        "effect_range": 1.6,
+        "effect_range": 4.0,
         "effect_time": 2,
         "entity_filter": {
           "all_of": [

@@ -148,65 +148,24 @@ function trySpawnCandidate(dimension, baseLocation) {
     for (const id of SOUL_ALLAY_IDENTIFIERS) {
       try {
         const entity = dimension.spawnEntity(id, candidate);
-        if (entity) return { entity, location: candidate };
+        if (entity) return entity;
       } catch {}
     }
   }
   return null;
 }
 
-function collectNearbyDrops(dimension, location, storage) {
-  let picked = 0;
-  try {
-    const nearbyDrops = dimension.getEntities({
-      location,
-      maxDistance: 8,
-      type: 'minecraft:item',
-    });
-    for (const drop of nearbyDrops) {
-      const itemStack = drop.getComponent('minecraft:item')?.itemStack;
-      if (!itemStack) continue;
-      if (isJadeMarker(itemStack)) {
-        drop.remove();
-        continue;
-      }
-      const penalized = penalizeItem(itemStack);
-      if (!penalized) {
-        drop.remove();
-        continue;
-      }
-      const leftover = storage.addItem(penalized);
-      if (!leftover) {
-        drop.remove();
-        picked++;
-      } else {
-        picked++;
-      }
-    }
-  } catch {}
-  return picked;
-}
-
-function hasAnyDropsNear(dimension, location) {
-  try {
-    const drops = dimension.getEntities({
-      location,
-      maxDistance: 8,
-      type: 'minecraft:item',
-    });
-    for (const drop of drops) {
-      const stack = drop.getComponent('minecraft:item')?.itemStack;
-      if (stack && !isJadeMarker(stack)) return true;
-    }
-  } catch {}
-  return false;
-}
-
-function queueRespawnState(player, snap, clearInventory) {
+function queueRespawnState(player, snap, storage) {
   if (player?.isValid) {
     try {
       player.setDynamicProperty('32k:pending_xp', snap.keptXp);
-      if (clearInventory) clearLivePlayerGear(player);
+      if (storage) {
+        for (const slot of clearLivePlayerGear(player)) {
+          try {
+            storage.setItem(slot, undefined);
+          } catch {}
+        }
+      }
       return;
     } catch {}
   }
@@ -214,7 +173,7 @@ function queueRespawnState(player, snap, clearInventory) {
   try {
     world.setDynamicProperty(
       `32k:pending_death_${snap.playerId}`,
-      JSON.stringify({ version: 2, xp: snap.keptXp, clearInv: clearInventory }),
+      JSON.stringify({ version: 2, xp: snap.keptXp, clearInv: Boolean(storage) }),
     );
   } catch {}
 }
@@ -237,88 +196,63 @@ function configureAllayMetadata(allay, ownerId, ownerName, playerIfValid) {
 }
 
 function clearLivePlayerGear(player) {
-  if (!player?.isValid) return;
+  const uncleared = [];
+  if (!player?.isValid) return uncleared;
   const inventory = player.getComponent('minecraft:inventory')?.container;
   if (inventory) {
     for (let slot = 0; slot < inventory.size; slot++) {
-      if (inventory.getItem(slot)) inventory.setItem(slot, undefined);
+      if (!inventory.getItem(slot)) continue;
+      try {
+        inventory.setItem(slot, undefined);
+      } catch {}
+      if (inventory.getItem(slot)) uncleared.push(slot);
     }
   }
   const equippable = player.getComponent('minecraft:equippable');
   if (equippable) {
-    try {
-      equippable.setEquipment(EquipmentSlot.Offhand, undefined);
-    } catch {}
-    for (const entry of ARMOR_SLOTS_CONFIG) {
+    const worn = [
+      { slot: EquipmentSlot.Offhand, containerSlot: OFFHAND_SLOT },
+      ...ARMOR_SLOTS_CONFIG,
+    ];
+    for (const entry of worn) {
       try {
         equippable.setEquipment(entry.slot, undefined);
       } catch {}
+      if (equippable.getEquipment(entry.slot)) uncleared.push(entry.containerSlot);
     }
   }
+  if (uncleared.length > 0) {
+    console.warn(`[DS] ${player.name} kept items in slots ${uncleared.join(', ')} because they could not be cleared`);
+  }
+  return uncleared;
 }
 
 function captureDeathInventory(player, dimension, location, snap) {
   if (!snap) return;
 
-  const hasLiveItems =
-    snap.invItems.some(([, it]) => Boolean(it)) ||
-    Boolean(snap.offhand) ||
-    snap.armor.some(([, it]) => Boolean(it)) ||
-    hasAnyDropsNear(dimension, location);
-
-  let stored = 0;
-  let snapshotGearStored = false;
-  const hasSnapshotGear =
-    snap.invItems.some(([, item]) => Boolean(item)) ||
-    Boolean(snap.offhand) ||
-    snap.armor.some(([, item]) => Boolean(item));
+  const gear = [
+    ...snap.invItems,
+    [OFFHAND_SLOT, snap.offhand],
+    ...snap.armor,
+  ].filter(([, item]) => Boolean(item));
+  let storage;
 
   try {
-    if (hasLiveItems) {
-      const spawned = trySpawnCandidate(dimension, clampLocation(dimension, location));
-      if (spawned) {
-        const { entity: allay, location: spawnLoc } = spawned;
-        const storage = allay.getComponent('minecraft:inventory')?.container;
-        if (storage) {
-          const gearCount =
-            snap.invItems.filter(([, item]) => Boolean(item)).length +
-            Number(Boolean(snap.offhand)) +
-            snap.armor.filter(([, item]) => Boolean(item)).length;
-          let gearCopySucceeded = true;
-
-          try {
-            for (const [slot, item] of snap.invItems) {
-              if (!item) continue;
-              storage.setItem(slot, item);
-              stored++;
-            }
-            if (snap.offhand) {
-              storage.setItem(OFFHAND_SLOT, snap.offhand);
-              stored++;
-            }
-            for (const [containerSlot, armorItem] of snap.armor) {
-              if (!armorItem) continue;
-              storage.setItem(containerSlot, armorItem);
-              stored++;
-            }
-          } catch (e) {
-            gearCopySucceeded = false;
-            console.warn(`[DS] Could not store all items for ${snap.playerName}: ${e}`);
-          }
-          snapshotGearStored = gearCopySucceeded && stored === gearCount;
-
-          if (snapshotGearStored) {
-            stored += collectNearbyDrops(dimension, spawnLoc, storage);
-          }
-
-          if (gearCopySucceeded && stored > 0) {
-            configureAllayMetadata(allay, snap.playerId, snap.playerName, player);
-          } else {
-            allay.remove();
-          }
-        } else {
-          allay.remove();
-        }
+    const allay = gear.length > 0
+      ? trySpawnCandidate(dimension, clampLocation(dimension, location))
+      : null;
+    if (allay) {
+      try {
+        const container = allay.getComponent('minecraft:inventory').container;
+        for (const [slot, item] of gear) container.setItem(slot, item);
+        storage = container;
+      } catch (e) {
+        console.warn(`[DS] Could not store all items for ${snap.playerName}: ${e}`);
+      }
+      if (storage) {
+        configureAllayMetadata(allay, snap.playerId, snap.playerName, player);
+      } else {
+        allay.remove();
       }
     }
   } catch (e) {
@@ -328,7 +262,7 @@ function captureDeathInventory(player, dimension, location, snap) {
   // Commit the XP penalty and inventory transfer before the player can respawn.
   // Never re-read or clear inventory after yielding to chunk loading: that can
   // accidentally erase the inventory they just received at spawn.
-  queueRespawnState(player, snap, stored > 0 && snapshotGearStored && hasSnapshotGear);
+  queueRespawnState(player, snap, storage);
 }
 
 world.afterEvents.entityDie.subscribe(

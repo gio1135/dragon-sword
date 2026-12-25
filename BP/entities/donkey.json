@@ -530,8 +530,8 @@
       },
       "minecraft:movement": {
         "value": {
-          "range_min": 0.16,
-          "range_max": 0.4
+          "range_min": 0.3,
+          "range_max": 0.35
         }
       },
       "minecraft:navigation.walk": {
@@ -555,7 +555,7 @@
       "minecraft:spawn_egg_interaction": {},
       "minecraft:horse.jump_strength": {
         "value": {
-          "range_min": 0.3,
+          "range_min": 0.4,
           "range_max": 0.5
         }
       },

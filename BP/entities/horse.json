@@ -441,7 +441,10 @@
         },
         "minecraft:timer": {
           "looping": false,
-          "time": 300.0,
+          "time": {
+            "min": 300.0,
+            "max": 300.0
+          },
           "time_down_event": {
             "event": "32k:unpark",
             "target": "self"
@@ -525,8 +528,8 @@
       },
       "minecraft:movement": {
         "value": {
-          "range_min": 0.12,
-          "range_max": 0.25
+          "range_min": 0.15,
+          "range_max": 0.225
         }
       },
       "minecraft:navigation.walk": {
@@ -541,9 +544,7 @@
       "minecraft:offspring": {
         "inherit_tamed": false,
         "parent_centric_attribute_blending": [
-          "minecraft:health",
-          "minecraft:movement",
-          "minecraft:horse.jump_strength"
+          "minecraft:health"
         ],
         "offspring_pairs": {
           "minecraft:horse": "minecraft:horse",
@@ -566,8 +567,8 @@
       "minecraft:spawn_egg_interaction": {},
       "minecraft:horse.jump_strength": {
         "value": {
-          "range_min": 0.6,
-          "range_max": 0.95
+          "range_min": 0.85,
+          "range_max": 1.0
         }
       },
       "minecraft:leashable": {

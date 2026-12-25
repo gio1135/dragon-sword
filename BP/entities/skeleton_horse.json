@@ -118,7 +118,7 @@
         ]
       },
       "minecraft:movement": {
-        "value": 0.28
+        "value": 0.225
       },
       "minecraft:underwater_movement": {
         "value": 0.12
@@ -138,7 +138,7 @@
       },
       "minecraft:spawn_egg_interaction": {},
       "minecraft:horse.jump_strength": {
-        "value": 0.75
+        "value": 0.7
       },
       "minecraft:leashable": {
         "presets": [
@@ -231,7 +231,7 @@
       "minecraft:mob_effect": {
         "mob_effect": "breath_of_the_nautilus",
         "ambient": true,
-        "effect_range": 1.6,
+        "effect_range": 4.0,
         "effect_time": 2,
         "entity_filter": {
           "all_of": [

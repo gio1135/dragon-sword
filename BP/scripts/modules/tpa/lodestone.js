@@ -18,14 +18,16 @@ const SAFE_SEARCH_RADIUS = 3;
 const LOAD_MARGIN = 4;
 const STEP_TICKS = 2;
 const BLACKOUT_TICKS = 90;
-const FADE_HOLD_SECONDS = 10;
-const FADE_REFRESH_TICKS = 40;
+const FADE_HOLD_SECONDS = 1.5;
+const FADE_REFRESH_TICKS = 15;
 const FADE_OUT_SECONDS = 0.5;
+const UNLOCK_TICKS = FADE_OUT_SECONDS * 20;
 const SETTLE_TICKS = 10;
 const SETTLE_LIMIT_TICKS = 60;
 const LOAD_LIMIT_TICKS = 300;
 const RESEND_TICKS = 100;
-const HOLD_ABOVE = 8;
+const ARRIVE_TICKS = 10;
+const STRAY_DISTANCE = 16;
 const COOLDOWN_MS = 5000;
 
 const CANDIDATE_OFFSETS = (() => {
@@ -336,9 +338,13 @@ function endTrip(trip, setCooldown = true) {
   if (setCooldown) recentTeleports.set(trip.playerId, Date.now() + COOLDOWN_MS);
 }
 
-function settlePlayer(player) {
+function unlockPlayer(player) {
   setFrozen(player, false);
   player.setDynamicProperty(RETURN_PROPERTY, undefined);
+}
+
+function settlePlayer(player) {
+  unlockPlayer(player);
   fadeScreen(player, 0, 0);
 }
 
@@ -424,23 +430,21 @@ function settleTrip(trip) {
   const at = player.location;
   const arrived =
     player.dimension.id === dimension.id &&
-    Math.hypot(at.x - landing.x, at.y - landing.y, at.z - landing.z) <= 1.5 &&
-    player.isOnGround;
+    Math.hypot(at.x - landing.x, at.y - landing.y, at.z - landing.z) <= 1.5;
   if (!arrived && waited < SETTLE_LIMIT_TICKS) return;
-  settlePlayer(player);
-  player.playSound('mob.endermen.portal');
-  endTrip(trip);
+  trip.clearedAt = system.currentTick;
+  fadeScreen(player, 0, 0);
 }
 
-function holdAbove(trip) {
+function waitAtLodestone(trip) {
   const { player, dimension, hold } = trip;
-  player.addEffect('slow_falling', 60, { showParticles: false });
   const at = player.location;
   const elsewhere = player.dimension.id !== dimension.id;
-  const strayed = elsewhere || Math.hypot(at.x - hold.x, at.y - hold.y, at.z - hold.z) > 1;
-  if (!strayed || (elsewhere && system.currentTick - trip.sentAt < RESEND_TICKS)) return;
+  const strayed = elsewhere || Math.hypot(at.x - hold.x, at.z - hold.z) > STRAY_DISTANCE;
+  if (!strayed || system.currentTick - trip.sentAt < RESEND_TICKS) return;
   trip.sentAt = system.currentTick;
-  player.teleport(hold, { dimension, keepVelocity: false, forceProvidedPositionOnDimensionChange: true });
+  player.addEffect('slow_falling', LOAD_LIMIT_TICKS, { showParticles: false });
+  player.teleport(hold, { dimension, keepVelocity: false, forceProvidedPositionOnDimensionChange: elsewhere });
 }
 
 function setReturnPoint(trip, point) {
@@ -450,9 +454,9 @@ function setReturnPoint(trip, point) {
 
 function departToLoad(trip) {
   const { dimension, target } = trip;
-  trip.hold = { x: target.x + 0.5, y: dimension.heightRange.max + HOLD_ABOVE, z: target.z + 0.5 };
+  trip.hold = { x: target.x + 0.5, y: target.y + 1, z: target.z + 0.5 };
   trip.sentAt = -RESEND_TICKS;
-  holdAbove(trip);
+  waitAtLodestone(trip);
 }
 
 function blackOut(trip) {
@@ -463,8 +467,7 @@ function blackOut(trip) {
   setReturnPoint(trip, { x, y, z, dimension: player.dimension.id, rx: rotation.x, ry: rotation.y });
   setFrozen(player, true);
   trip.blackAt = system.currentTick;
-  trip.fadedAt = -FADE_REFRESH_TICKS;
-  keepBlack(trip);
+  trip.fadedAt = system.currentTick;
   if (isDestinationLoaded(trip)) land(trip);
   else departToLoad(trip);
 }
@@ -500,11 +503,18 @@ function updateTrip(trip) {
     countDown(trip);
     return;
   }
+  if (trip.clearedAt !== undefined) {
+    if (system.currentTick - trip.clearedAt < UNLOCK_TICKS) return;
+    unlockPlayer(trip.player);
+    endTrip(trip);
+    return;
+  }
   keepBlack(trip);
   if (trip.landing) settleTrip(trip);
+  else if (system.currentTick - trip.sentAt < ARRIVE_TICKS) return;
   else if (isDestinationLoaded(trip)) land(trip);
   else if (system.currentTick - trip.blackAt >= LOAD_LIMIT_TICKS) failTrip(trip, '§cThe destination did not load in time');
-  else holdAbove(trip);
+  else waitAtLodestone(trip);
 }
 
 system.runInterval(() => {

@@ -13,6 +13,7 @@ import './mobs/enderman.js';
 import './mobs/happy_ghast.js';
 import './mobs/skeleton.js';
 import './mobs/mount_pearl.js';
+import './mobs/mount_breeding.js';
 import './transport/mount_locator.js';
 import './transport/boat_dismount.js';
 import './transport/jumping.js';
