@@ -3,6 +3,7 @@ import { DS } from '../../core/ds.js';
 import { Utils } from '../../core/utils.js';
 import { Lang } from '../../lang/Lang.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
+import { isBot, realPlayers } from '../../core/bot.js';
 
 const SETTINGS = {
   LOCK_NETHER: '32k:lock_nether',
@@ -23,6 +24,7 @@ function isLocked(propertyId) {
 world.afterEvents.playerDimensionChange.subscribe((event) => {
   if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.DIMENSION_LOCK)) return;
   const { player, toDimension, fromDimension, fromLocation } = event;
+  if (isBot(player)) return;
 
   let locked = false;
   let msgKey = '';
@@ -114,7 +116,7 @@ system.runInterval(() => {
   if (netherLocked) includeTypes.push('minecraft:portal');
   if (endLocked) includeTypes.push('minecraft:end_portal');
 
-  for (const player of world.getAllPlayers()) {
+  for (const player of realPlayers()) {
     const dim = player.dimension;
     const { min, max } = dim.heightRange;
     const px = Math.floor(player.location.x);
@@ -211,7 +213,7 @@ function kickPlayer(player) {
 }
 
 function kickPlayers(dimId) {
-  for (const p of world.getAllPlayers()) {
+  for (const p of realPlayers()) {
     if (p.dimension.id === dimId) {
       kickPlayer(p);
     }
@@ -221,6 +223,7 @@ function kickPlayers(dimId) {
 world.afterEvents.playerSpawn.subscribe((ev) => {
   if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.DIMENSION_LOCK)) return;
   const { player } = ev;
+  if (isBot(player)) return;
   const dimId = player.dimension.id;
 
   if (dimId === DIMENSIONS.NETHER && isLocked(SETTINGS.LOCK_NETHER)) {

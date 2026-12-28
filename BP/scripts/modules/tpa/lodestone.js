@@ -2,7 +2,9 @@ import { world, system, EquipmentSlot, InputPermissionCategory } from '@minecraf
 import { DS } from '../../core/ds.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
 import { DimensionLock } from '../dimension_lock/main.js';
-import { canStandAt, hasHazardNearCandidate } from '../../core/safe_spot.js';
+import { canStandAt, canSwimAt, hasHazardNearCandidate } from '../../core/safe_spot.js';
+import { ejectOthers, markMoving, mountOf, MOUNT_SIZES, remount, setParked, tryRemount } from '../../core/mounts.js';
+import { isBot, realPlayers } from '../../core/bot.js';
 
 const trips = new Map();
 const recentTeleports = new Map();
@@ -12,7 +14,7 @@ const pendingUseTick = new Map();
 const LODESTONE = 'minecraft:lodestone';
 const COMPASS = 'minecraft:lodestone_compass';
 const RETURN_PROPERTY = '32k:lodestone_return';
-const OLD_AREA_PREFIX = 'lode_';
+const AREA_PREFIX = 'lode_';
 const COORD_REGEX = /(?:§.)*(-?\d+),\s*(-?\d+),\s*(-?\d+)(?:\s*\[(.*?)\])?/;
 const SAFE_SEARCH_RADIUS = 3;
 const LOAD_MARGIN = 4;
@@ -29,6 +31,12 @@ const RESEND_TICKS = 100;
 const ARRIVE_TICKS = 10;
 const STRAY_DISTANCE = 16;
 const COOLDOWN_MS = 5000;
+const SLOW_FALL_TICKS = 20;
+const SLOW_FALL_REFRESH_TICKS = 10;
+const MOUNT_HOLD_RADIUS = 8;
+const MOUNT_HOLD_LIMIT_TICKS = 100;
+const RETURN_REMOUNT_TRIES = 100;
+const PLAYER_SIZE = { columns: 1, tall: 2 };
 
 const CANDIDATE_OFFSETS = (() => {
   const list = [];
@@ -47,7 +55,7 @@ const CANDIDATE_OFFSETS = (() => {
   return list;
 })();
 
-function findSafeLodestoneSpot(dimension, targetX, targetY, targetZ) {
+function findSpot(dimension, { x: targetX, y: targetY, z: targetZ }, { columns, tall }, fits) {
   let minY = -64;
   let maxY = 319;
   try {
@@ -61,21 +69,36 @@ function findSafeLodestoneSpot(dimension, targetX, targetY, targetZ) {
     const fx = targetX + offset.dx;
     const fy = targetY + offset.dy;
     const fz = targetZ + offset.dz;
-    if (fy - 1 < minY || fy + 1 > maxY) continue;
+    if (fy - 1 < minY || fy + tall - 1 > maxY) continue;
 
-    if (!canStandAt(dimension, fx, fy, fz)) continue;
-
-    if (!hasHazardNearCandidate(dimension, fx, fy, fz, minY, maxY, false)) {
-      if (!hasHazardNearCandidate(dimension, fx, fy, fz, minY, maxY, true)) {
-        return { x: fx + 0.5, y: fy, z: fz + 0.5 };
-      }
-      if (!cardinalFallback) {
-        cardinalFallback = { x: fx + 0.5, y: fy, z: fz + 0.5 };
-      }
+    const footprint = [];
+    for (let ox = 0; ox < columns; ox++) {
+      for (let oz = 0; oz < columns; oz++) footprint.push({ x: fx + ox, z: fz + oz });
     }
+    if (footprint.some(({ x, z }) => x === targetX && z === targetZ)) continue;
+    if (!footprint.every(({ x, z }) => fits(dimension, x, fy, z, tall))) continue;
+
+    const hazardous = (diagonals) => footprint.some(({ x, z }) => hasHazardNearCandidate(dimension, x, fy, z, minY, maxY, diagonals));
+    if (hazardous(false)) continue;
+    const spot = { x: fx + columns / 2, y: fy, z: fz + columns / 2 };
+    if (!hazardous(true)) return spot;
+    cardinalFallback ??= spot;
   }
 
   return cardinalFallback;
+}
+
+function findSafeLodestoneSpot(dimension, target, mount) {
+  const size = mount ? MOUNT_SIZES[mount.typeId] : PLAYER_SIZE;
+  const wet = size.water ? findSpot(dimension, target, size, canSwimAt) : null;
+  if (wet || size.water === 'only') return wet;
+  return findSpot(dimension, target, size, canStandAt);
+}
+
+function noSpotMessage(mount) {
+  if (!mount) return '§cTeleport canceled because there is no safe spot beside the lodestone';
+  if (MOUNT_SIZES[mount.typeId].water === 'only') return '§cTeleport canceled because there is no safe water beside the lodestone for your mount';
+  return '§cTeleport canceled because there is no safe spot beside the lodestone big enough for your mount';
 }
 
 function notifyPlayer(player, message, sound = 'note.bass', cooldownMs = 1500) {
@@ -92,7 +115,7 @@ function notifyPlayer(player, message, sound = 'note.bass', cooldownMs = 1500) {
 function removeOldTickingAreas() {
   try {
     for (const area of world.tickingAreaManager.getAllTickingAreas()) {
-      if (area.identifier.startsWith(OLD_AREA_PREFIX)) world.tickingAreaManager.removeTickingArea(area.identifier);
+      if (area.identifier.startsWith(AREA_PREFIX)) world.tickingAreaManager.removeTickingArea(area.identifier);
     }
   } catch {}
 }
@@ -202,6 +225,8 @@ function tryTeleport(player, itemStack) {
       back: null,
       landing: null,
     });
+    const mount = mountOf(player);
+    if (mount) setParked(mount, true);
     fadeScreen(player, BLACKOUT_TICKS / 20, FADE_HOLD_SECONDS);
     player.sendMessage('§eTeleporting in 5 seconds');
   });
@@ -209,7 +234,7 @@ function tryTeleport(player, itemStack) {
   return true;
 }
 
-function updateBoundCompassLore(player, loc, dimId, notifyBind) {
+function updateBoundCompassLore(player, loc, dimId) {
   if (!player?.isValid) return false;
   const inv = player.getComponent('minecraft:inventory')?.container;
   const eq = player.getComponent('minecraft:equippable');
@@ -250,9 +275,6 @@ function updateBoundCompassLore(player, loc, dimId, notifyBind) {
     }
   }
 
-  if (updated && notifyBind) {
-    player.sendMessage(`§aCompass bound to lodestone at ${loc.x}, ${loc.y}, ${loc.z}`);
-  }
   return updated;
 }
 
@@ -281,9 +303,9 @@ world.beforeEvents.playerInteractWithBlock.subscribe((ev) => {
       const dimId = player.dimension.id;
 
       system.run(() => {
-        if (!updateBoundCompassLore(player, loc, dimId, true)) {
+        if (!updateBoundCompassLore(player, loc, dimId)) {
           system.runTimeout(() => {
-            updateBoundCompassLore(player, loc, dimId, true);
+            updateBoundCompassLore(player, loc, dimId);
           }, 2);
         }
       });
@@ -333,8 +355,16 @@ function keepBlack(trip) {
   fadeScreen(trip.player, 0, FADE_HOLD_SECONDS);
 }
 
+function releaseMount(trip) {
+  if (!trip.areaId) return;
+  try {
+    world.tickingAreaManager.removeTickingArea(trip.areaId);
+  } catch {}
+}
+
 function endTrip(trip, setCooldown = true) {
   trips.delete(trip.playerId);
+  releaseMount(trip);
   if (setCooldown) recentTeleports.set(trip.playerId, Date.now() + COOLDOWN_MS);
 }
 
@@ -349,7 +379,7 @@ function settlePlayer(player) {
 }
 
 function sendBack(player, back) {
-  player.addEffect('slow_falling', 60, { showParticles: false });
+  player.addEffect('slow_falling', SLOW_FALL_TICKS, { showParticles: false });
   player.teleport(
     { x: back.x, y: back.y, z: back.z },
     {
@@ -374,9 +404,16 @@ function recoverPlayer(player) {
 
 function failTrip(trip, message) {
   const { player } = trip;
-  if (trip.back) sendBack(player, trip.back);
-  else fadeScreen(player, 0, 0);
   notifyPlayer(player, message, 'note.bass', 0);
+  const mount = mountOf(player);
+  if (mount) {
+    setParked(mount, false);
+    if (trip.back) settlePlayer(player);
+    else fadeScreen(player, 0, 0);
+  } else if (trip.back) {
+    sendBack(player, trip.back);
+    if (trip.mountId) remount(player, trip.mountId, RETURN_REMOUNT_TRIES);
+  } else fadeScreen(player, 0, 0);
   endTrip(trip);
 }
 
@@ -405,18 +442,32 @@ function land(trip) {
     failTrip(trip, '§cThe bound lodestone no longer exists');
     return;
   }
-  const spot = findSafeLodestoneSpot(dimension, target.x, target.y, target.z);
-  if (!spot) {
-    failTrip(trip, '§cNo safe landing spot found near the bound lodestone');
+  const mount = trip.mountId ? world.getEntity(trip.mountId) : undefined;
+  if (trip.mountId && !mount?.isValid) {
+    failTrip(trip, '§cTeleport canceled because your mount could not come with you');
     return;
   }
-  player.addEffect('slow_falling', 20, { showParticles: false });
-  player.teleport(spot, {
+  const spot = findSafeLodestoneSpot(dimension, target, mount);
+  if (!spot) {
+    failTrip(trip, noSpotMessage(mount));
+    return;
+  }
+  const options = {
     dimension,
     facingLocation: { x: target.x + 0.5, y: target.y + 0.5, z: target.z + 0.5 },
     keepVelocity: false,
     forceProvidedPositionOnDimensionChange: true,
-  });
+  };
+  dismountIfRiding(player);
+  if (mount) {
+    ejectOthers(mount, player);
+    if (!mount.tryTeleport(spot, { ...options, checkForBlocks: true })) {
+      failTrip(trip, noSpotMessage(mount));
+      return;
+    }
+  }
+  player.addEffect('slow_falling', SLOW_FALL_TICKS, { showParticles: false });
+  player.teleport(spot, options);
   const rotation = player.getRotation();
   setReturnPoint(trip, { ...spot, dimension: dimension.id, rx: rotation.x, ry: rotation.y });
   trip.landing = spot;
@@ -428,10 +479,11 @@ function settleTrip(trip) {
   const waited = system.currentTick - trip.landedAt;
   if (waited < SETTLE_TICKS) return;
   const at = player.location;
-  const arrived =
+  trip.arrived ||=
     player.dimension.id === dimension.id &&
     Math.hypot(at.x - landing.x, at.y - landing.y, at.z - landing.z) <= 1.5;
-  if (!arrived && waited < SETTLE_LIMIT_TICKS) return;
+  const settled = trip.arrived && (!trip.mountId || tryRemount(player, trip.mountId));
+  if (!settled && waited < SETTLE_LIMIT_TICKS) return;
   trip.clearedAt = system.currentTick;
   fadeScreen(player, 0, 0);
 }
@@ -443,8 +495,13 @@ function waitAtLodestone(trip) {
   const strayed = elsewhere || Math.hypot(at.x - hold.x, at.z - hold.z) > STRAY_DISTANCE;
   if (!strayed || system.currentTick - trip.sentAt < RESEND_TICKS) return;
   trip.sentAt = system.currentTick;
-  player.addEffect('slow_falling', LOAD_LIMIT_TICKS, { showParticles: false });
   player.teleport(hold, { dimension, keepVelocity: false, forceProvidedPositionOnDimensionChange: elsewhere });
+}
+
+function softenFall(trip) {
+  if (system.currentTick - (trip.softenedAt ?? -SLOW_FALL_REFRESH_TICKS) < SLOW_FALL_REFRESH_TICKS) return;
+  trip.softenedAt = system.currentTick;
+  trip.player.addEffect('slow_falling', SLOW_FALL_TICKS, { showParticles: false });
 }
 
 function setReturnPoint(trip, point) {
@@ -454,21 +511,48 @@ function setReturnPoint(trip, point) {
 
 function departToLoad(trip) {
   const { dimension, target } = trip;
+  dismountIfRiding(trip.player);
+  softenFall(trip);
   trip.hold = { x: target.x + 0.5, y: target.y + 1, z: target.z + 0.5 };
   trip.sentAt = -RESEND_TICKS;
   waitAtLodestone(trip);
 }
 
+function holdMount(trip, mount) {
+  const { x, y, z } = mount.location;
+  trip.areaId = AREA_PREFIX + trip.playerId + '_' + system.currentTick;
+  world.tickingAreaManager.createTickingArea(trip.areaId, {
+    dimension: mount.dimension,
+    from: { x: x - MOUNT_HOLD_RADIUS, y, z: z - MOUNT_HOLD_RADIUS },
+    to: { x: x + MOUNT_HOLD_RADIUS, y, z: z + MOUNT_HOLD_RADIUS },
+  }).then(() => {
+    if (trips.get(trip.playerId) === trip) trip.mountHeld = true;
+    else releaseMount(trip);
+  }, () => {
+    trip.mountLost = true;
+  });
+}
+
+function waitForMount(trip) {
+  if (trip.mountHeld) departToLoad(trip);
+  else if (trip.mountLost || system.currentTick - trip.blackAt >= MOUNT_HOLD_LIMIT_TICKS) {
+    failTrip(trip, '§cTeleport canceled because your mount could not come with you');
+  }
+}
+
 function blackOut(trip) {
   const { player } = trip;
-  dismountIfRiding(player);
+  const mount = mountOf(player);
+  trip.mountId = mount?.id;
+  if (!mount) dismountIfRiding(player);
   const rotation = player.getRotation();
-  const { x, y, z } = player.location;
+  const { x, y, z } = (mount ?? player).location;
   setReturnPoint(trip, { x, y, z, dimension: player.dimension.id, rx: rotation.x, ry: rotation.y });
   setFrozen(player, true);
   trip.blackAt = system.currentTick;
   trip.fadedAt = system.currentTick;
   if (isDestinationLoaded(trip)) land(trip);
+  else if (mount) holdMount(trip, mount);
   else departToLoad(trip);
 }
 
@@ -510,8 +594,17 @@ function updateTrip(trip) {
     return;
   }
   keepBlack(trip);
-  if (trip.landing) settleTrip(trip);
-  else if (system.currentTick - trip.sentAt < ARRIVE_TICKS) return;
+  if (trip.mountId) markMoving(trip.mountId);
+  if (trip.landing) {
+    settleTrip(trip);
+    return;
+  }
+  if (!trip.hold) {
+    waitForMount(trip);
+    return;
+  }
+  softenFall(trip);
+  if (system.currentTick - trip.sentAt < ARRIVE_TICKS) return;
   else if (isDestinationLoaded(trip)) land(trip);
   else if (system.currentTick - trip.blackAt >= LOAD_LIMIT_TICKS) failTrip(trip, '§cThe destination did not load in time');
   else waitAtLodestone(trip);
@@ -533,16 +626,17 @@ system.runInterval(() => {
 }, STEP_TICKS);
 
 world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
-  if (initialSpawn) recoverPlayer(player);
+  if (initialSpawn && !isBot(player)) recoverPlayer(player);
 });
 
 system.runTimeout(() => {
   removeOldTickingAreas();
-  for (const player of world.getAllPlayers()) recoverPlayer(player);
+  for (const player of realPlayers()) recoverPlayer(player);
 }, 10);
 
 world.afterEvents.playerLeave.subscribe(({ playerId }) => {
-  trips.delete(playerId);
+  const trip = trips.get(playerId);
+  if (trip) endTrip(trip, false);
   recentTeleports.delete(playerId);
   noticeCooldowns.delete(playerId);
   pendingUseTick.delete(playerId);

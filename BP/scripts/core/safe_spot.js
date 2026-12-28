@@ -75,6 +75,14 @@ function isPassable(block) {
   return NON_SUPPORTIVE_BLOCKS.has(block.typeId);
 }
 
+function isWater(block) {
+  return (block.isLiquid && block.typeId.endsWith('water')) || block.typeId === 'minecraft:seagrass' || block.typeId === 'minecraft:kelp';
+}
+
+export function isClear(block) {
+  return isPassable(block) || isWater(block);
+}
+
 function isNonSupportiveType(typeId) {
   if (NON_SUPPORTIVE_BLOCKS.has(typeId)) return true;
   return (
@@ -115,13 +123,25 @@ export function hasHazardNearCandidate(dimension, fx, fy, fz, minY, maxY, checkD
   return false;
 }
 
-export function canStandAt(dimension, x, y, z) {
+export function canSwimAt(dimension, x, y, z, height) {
+  const body = getSafeBlock(dimension, x, y, z);
+  if (!body || !isWater(body)) return false;
+  for (let up = 1; up < height; up++) {
+    const block = getSafeBlock(dimension, x, y + up, z);
+    if (!block || !isClear(block)) return false;
+  }
+  return true;
+}
+
+export function canStandAt(dimension, x, y, z, height = 2) {
   const ground = getSafeBlock(dimension, x, y - 1, z);
   if (!ground || ground.isAir || ground.isLiquid) return false;
   if (HAZARD_BLOCKS.has(ground.typeId) || isNonSupportiveType(ground.typeId)) return false;
-  const feet = getSafeBlock(dimension, x, y, z);
-  const head = getSafeBlock(dimension, x, y + 1, z);
-  return Boolean(feet && head && isPassable(feet) && isPassable(head));
+  for (let up = 0; up < height; up++) {
+    const block = getSafeBlock(dimension, x, y + up, z);
+    if (!block || !isPassable(block)) return false;
+  }
+  return true;
 }
 
 export function findNearestStandingY(dimension, x, y, z, maxSteps = Infinity) {

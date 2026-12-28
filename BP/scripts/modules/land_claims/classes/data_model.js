@@ -312,8 +312,6 @@ export class PlayerData {
     this.lastSeen = Date.now();
     this.outlawStatus = { stage: 0, timeRemaining: 0 };
     this.viewingClaim = false;
-    this.firstPoint = null;
-    this.resizingClaimName = '';
     this.lastClaimBlockPayment = Date.now();
     this.playtimeTicks = 0;
     this.showClaimParticles = false;

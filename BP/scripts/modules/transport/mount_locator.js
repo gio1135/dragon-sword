@@ -1,6 +1,7 @@
 import { world, system, LocationWaypoint } from '@minecraft/server';
+import { realPlayers } from '../../core/bot.js';
+import { isMoving, isTame, MOUNTS } from '../../core/mounts.js';
 
-const MOUNTS = ['minecraft:horse', 'minecraft:donkey', 'minecraft:mule'];
 const ICON_TICKS = 12000;
 const CHECK_TICKS = 5;
 const ICON = {
@@ -17,7 +18,7 @@ function placeOf(entity) {
 
 function currentRide(player) {
   const mount = player.getComponent('minecraft:riding')?.entityRidingOn;
-  if (!mount?.isValid || !MOUNTS.includes(mount.typeId) || !mount.getComponent('minecraft:is_tamed')) return undefined;
+  if (!mount?.isValid || !MOUNTS.includes(mount.typeId) || !isTame(mount)) return undefined;
   return { mountId: mount.id, place: placeOf(mount) };
 }
 
@@ -37,14 +38,13 @@ function removeIcons(test) {
 }
 
 function addIcon(player, ride) {
-  const key = player.id + ':' + ride.mountId;
-  removeIcon(key);
+  removeIcon(player.id);
   const mount = world.getEntity(ride.mountId);
   if (mount?.isValid && mount.getComponent('minecraft:health')?.currentValue <= 0) return;
   const place = mount?.isValid ? placeOf(mount) : ride.place;
   const waypoint = new LocationWaypoint(place, ICON);
   player.locatorBar.addWaypoint(waypoint);
-  icons.set(key, { waypoint, place, playerId: player.id, mountId: ride.mountId, endsAt: system.currentTick + ICON_TICKS });
+  icons.set(player.id, { waypoint, place, mountId: ride.mountId, endsAt: system.currentTick + ICON_TICKS });
 }
 
 function followMount(icon) {
@@ -58,10 +58,11 @@ function followMount(icon) {
 }
 
 system.runInterval(() => {
-  for (const player of world.getAllPlayers()) {
+  for (const player of realPlayers()) {
     try {
       const ride = currentRide(player);
       const last = rides.get(player.id);
+      if (last && !ride && isMoving(last.mountId)) continue;
       if (ride) {
         rides.set(player.id, ride);
         if (last?.mountId !== ride.mountId) removeIcons((icon) => icon.mountId === ride.mountId);
@@ -96,5 +97,5 @@ world.afterEvents.entityDie.subscribe(({ deadEntity }) => {
 
 world.afterEvents.playerLeave.subscribe(({ playerId }) => {
   rides.delete(playerId);
-  removeIcons((icon) => icon.playerId === playerId);
+  removeIcon(playerId);
 });

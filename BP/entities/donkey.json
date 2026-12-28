@@ -555,8 +555,8 @@
       "minecraft:spawn_egg_interaction": {},
       "minecraft:horse.jump_strength": {
         "value": {
-          "range_min": 0.4,
-          "range_max": 0.5
+          "range_min": 0.57,
+          "range_max": 0.78
         }
       },
       "minecraft:leashable": {

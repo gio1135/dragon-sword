@@ -2,6 +2,7 @@ import { world, system } from '@minecraft/server';
 import { DS } from '../../core/ds.js';
 import { ClaimManager } from './manager.js';
 import { PermissionTypes, PlayerPermissions, Claim } from './classes/data_model.js';
+import { areaOf, cancelClaiming, findProblem, getSession, startClaim } from './claiming.js';
 import { PermissionRegistry } from '../../core/permission_registry.js';
 
 export class ClaimUI {
@@ -11,21 +12,8 @@ static openMainMenu(player, targetData = null) {
 
  const title = targetData ? `Manage §e${targetData.name}'s§r claims` : 'Land claims';
 
- if (pd.claims.length === 0) {
- const emptyMsg = targetData
-  ? `${targetData.name} has §e0§r claims.\n§6Claim blocks: §e${pd.claimBlocks.amount}`
-  : `You have §e0§r claims\n§6Claim blocks: §e${pd.claimBlocks.amount}\n\n§7To create a claim, hold a golden shovel and break a block at one corner. Then sneak and break a block at the opposite corner`;
-
- DS.ui.action(title)
-  .body(emptyMsg)
-  .show(player).then(res => {
-  if (res.canceled && targetData) this.openOpPlayerManageMenu(player, targetData);
-  });
- return;
- }
-
  const hourly = ClaimManager.settings.hourlyClaimBlockPayment;
- let desc = `§6Claim blocks §e${pd.claimBlocks.amount}`;
+ let desc = `§6Claims §e${pd.claims.length}§6 of §e${ClaimManager.settings.maxClaimAmount}\n§6Claim blocks §e${pd.claimBlocks.amount}`;
 
  if (hourly > 0) {
  const now = Date.now();
@@ -41,6 +29,11 @@ static openMainMenu(player, targetData = null) {
  }
 
  const form = DS.ui.action(title, desc);
+
+ if (!targetData) {
+ if (getSession(player)) form.button('Cancel claiming', () => cancelClaiming(player));
+ else form.button('New claim', () => startClaim(player));
+ }
 
  for (const claim of pd.claims) {
  if (!claim || !claim.start || !claim.end) continue;
@@ -59,6 +52,26 @@ static openMainMenu(player, targetData = null) {
 
   form.show(player).then(res => {
   if (res.canceled && targetData) this.openOpPlayerManageMenu(player, targetData);
+ });
+}
+
+static openReplaceClaimMenu(player) {
+ const pd = ClaimManager.getOrCreatePlayer(player);
+ const form = DS.ui.action(
+ 'Delete a claim',
+ `You reached the claim limit of §e${ClaimManager.settings.maxClaimAmount}§r. Choose a claim to delete to make room for a new one`,
+ );
+ for (const claim of pd.claims) {
+ if (!claim || !claim.start || !claim.end) continue;
+ form.button(`${claim.name}§r\n${areaOf(claim.start, claim.end)} blocks`, () => {
+  this.deleteClaim(player, claim, null, {
+  deleted: () => startClaim(player),
+  canceled: () => this.openReplaceClaimMenu(player),
+  });
+ });
+ }
+ form.show(player).then(res => {
+ if (res.canceled) this.openMainMenu(player);
  });
 }
 
@@ -250,10 +263,13 @@ static resetPermissions(player, claim, targetData = null) {
  });
 }
 
-static deleteClaim(player, claim, targetData = null) {
+static deleteClaim(player, claim, targetData = null, next = {}) {
+ const canceled = next.canceled ?? (() => this.openClaimDetails(player, claim, targetData));
+ const deleted = next.deleted ?? (() => this.openMainMenu(player, targetData));
  DS.ui.message('Delete ' + claim.name + '?', 'This action cannot be undone')
  .button('Confirm delete', () => {
   const pd = targetData || ClaimManager.getOrCreatePlayer(player);
+  if (!pd.claims.includes(claim)) return;
   pd.removeClaim(claim);
   ClaimManager.rebuildCache();
 
@@ -263,13 +279,13 @@ static deleteClaim(player, claim, targetData = null) {
 
   ClaimManager.save();
   player.sendMessage('§cClaim deleted');
-  this.openMainMenu(player, targetData);
+  deleted();
  })
  .button('Cancel', () => {
-  this.openClaimDetails(player, claim, targetData);
+  canceled();
  })
  .show(player).then(res => {
-  if (res.canceled) this.openClaimDetails(player, claim, targetData);
+  if (res.canceled) canceled();
  });
 }
 
@@ -439,8 +455,9 @@ static openNewClaimMenu(player, start, end, area) {
 
   const pd = ClaimManager.getOrCreatePlayer(player);
 
-  if (pd.claimBlocks.amount < area) {
-  player.sendMessage(`§cNot enough claim blocks. Cost: §6${area}`);
+  const problem = findProblem(player, start, end);
+  if (problem) {
+  player.sendMessage(problem);
   return;
   }
 
@@ -457,22 +474,24 @@ static openNewClaimMenu(player, start, end, area) {
  .show(player);
 }
 
-static openResizeConfirmMenu(player, claimName, start, end, newArea, costDiff) {
+static openResizeConfirmMenu(player, claim, start, end, newArea) {
+ const costDiff = newArea - areaOf(claim.start, claim.end);
  const pd = ClaimManager.getOrCreatePlayer(player);
  const costMsg = (costDiff > 0) ? `\n§6Cost §c${costDiff} blocks` : `\n§6Refund §a${Math.abs(costDiff)} blocks`;
 
- DS.ui.message(`Resize §f${claimName}?`, `§6New area §e${newArea} blocks${costMsg}`)
+ DS.ui.message(`Resize §f${claim.name}?`, `§6New area §e${newArea} blocks${costMsg}`)
  .button('Confirm resize', () => {
-  const claim = pd.claims.find(c => c.name === claimName);
-  if (!claim) {
-  player.sendMessage('§cClaim not found');
+  const problem = findProblem(player, start, end, claim);
+  if (problem) {
+  player.sendMessage(problem);
   return;
   }
+  const cost = newArea - areaOf(claim.start, claim.end);
   claim.start = start;
   claim.end = end;
   ClaimManager.rebuildCache();
 
-  pd.claimBlocks.amount -= costDiff;
+  pd.claimBlocks.amount -= cost;
 
   ClaimManager.save();
   player.sendMessage('§aClaim resized successfully');

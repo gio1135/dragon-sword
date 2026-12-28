@@ -1,11 +1,12 @@
 import { system, world, Difficulty } from '@minecraft/server';
+import { realPlayers } from '../../core/bot.js';
 
 const activeStrafingSkeletons = new Set();
 let syncCounter = 0;
 
 function syncStrafingSkeletons() {
   const populatedDims = new Set();
-  for (const player of world.getAllPlayers()) {
+  for (const player of realPlayers()) {
     if (player.isValid) populatedDims.add(player.dimension.id);
   }
   for (const dimId of populatedDims) {

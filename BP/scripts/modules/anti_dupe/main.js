@@ -1,9 +1,10 @@
 import { world, system, ItemStack, BlockVolume } from '@minecraft/server';
 import { DS } from '../../core/ds.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
+import { isBot, realPlayers } from '../../core/bot.js';
 
 world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
-  if (!initialSpawn || !player) return;
+  if (!initialSpawn || !player || isBot(player)) return;
   if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.ANTI_DUPE)) return;
 
   try {
@@ -78,8 +79,8 @@ world.afterEvents.pistonActivate.subscribe((event) => {
         const players = dim.getPlayers({
           location: block.location,
           maxDistance: 10,
-          closest: 1,
-        });
+          closest: 2,
+        }).filter((player) => !isBot(player));
         if (players.length > 0) {
           DS.log(`Anti-dupe: Suspect is ${players[0].name}`);
           world.sendMessage(`§c${players[0].name} tried to dupe`);
@@ -127,7 +128,7 @@ system.runInterval(() => {
   if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.ANTI_DUPE)) return;
   try {
     const containerTypes = ['minecraft:hopper', 'minecraft:dispenser', 'minecraft:dropper'];
-    for (const player of world.getAllPlayers()) {
+    for (const player of realPlayers()) {
       if (!player.isValid) continue;
       const dim = player.dimension;
       try {

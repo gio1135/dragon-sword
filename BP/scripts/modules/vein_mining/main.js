@@ -2,6 +2,7 @@ import { world, system } from '@minecraft/server';
 import { highlightManager } from './highlight.js';
 import { IsActivated, IsBlockAllowed } from './requirements.js';
 import { CheckGlobalHighlights } from './cleanup.js';
+import { realPlayers } from '../../core/bot.js';
 
 system.runInterval(() => {
   CheckGlobalHighlights();
@@ -34,7 +35,7 @@ world.afterEvents.playerBreakBlock.subscribe((event) => {
 });
 
 system.runInterval(() => {
-  for (const player of world.getAllPlayers()) {
+  for (const player of realPlayers()) {
     if (!player.isValid) continue;
     if (player.hasTag('32k:disable_veinminer')) continue;
 

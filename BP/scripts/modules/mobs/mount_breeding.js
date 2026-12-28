@@ -1,4 +1,5 @@
 import { world, system, EntityInitializationCause } from '@minecraft/server';
+import { realPlayers } from '../../core/bot.js';
 
 const SPEED_PROPERTY = '32k:speed';
 const PARENT_DISTANCE = 6;
@@ -87,7 +88,7 @@ world.afterEvents.entitySpawn.subscribe(({ entity, cause }) => {
 });
 
 system.runInterval(() => {
-  for (const player of world.getAllPlayers()) {
+  for (const player of realPlayers()) {
     try {
       const mount = player.getComponent('minecraft:riding')?.entityRidingOn;
       if (mount?.isValid && FOALS[mount.typeId]) applySpeed(mount);

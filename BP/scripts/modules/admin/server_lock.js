@@ -1,5 +1,6 @@
 import { world, system } from '@minecraft/server';
 import { DS } from '../../core/ds.js';
+import { isBot, realPlayers } from '../../core/bot.js';
 
 export class ServerLock {
   static get PROPERTY_ID() {
@@ -26,7 +27,7 @@ export class ServerLock {
 
   static initialize() {
     world.afterEvents.playerSpawn.subscribe((ev) => {
-      if (ev.player && ev.player.isValid) {
+      if (ev.player && ev.player.isValid && !isBot(ev.player)) {
         this.checkPlayer(ev.player, 0);
       }
     });
@@ -74,7 +75,7 @@ export class ServerLock {
   }
 
   static kickNonOps() {
-    const players = world.getAllPlayers();
+    const players = realPlayers();
     for (const player of players) {
       if (!this.isPlayerOp(player)) {
         this.kick(player);

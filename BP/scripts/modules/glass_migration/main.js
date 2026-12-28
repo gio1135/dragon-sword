@@ -1,4 +1,5 @@
 import { world, system, BlockPermutation, BlockTypes, BlockVolume } from '@minecraft/server';
+import { realPlayers } from '../../core/bot.js';
 
 const MAX_SCANNED_CHUNKS = 1000;
 const scannedChunks = new Set();
@@ -115,7 +116,7 @@ function scanAndMigrate(dimension, center, radius = 8) {
 }
 
 system.runInterval(() => {
-  for (const player of world.getAllPlayers()) {
+  for (const player of realPlayers()) {
     if (!player.isValid) continue;
 
     const cx = Math.floor(player.location.x / 16);

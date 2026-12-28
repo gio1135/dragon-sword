@@ -10,6 +10,7 @@ import { BorderEventEmitter, BorderEvents } from './events.js';
 import { DS } from '../../core/ds.js';
 import { BorderBlockManager } from './physical_border.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
+import { realPlayers } from '../../core/bot.js';
 
 class WorldBorderManagerClass {
   constructor() {
@@ -96,7 +97,7 @@ class WorldBorderManagerClass {
     system.runInterval(() => {
       if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.WORLD_BORDER)) return;
 
-      for (const player of world.getAllPlayers()) {
+      for (const player of realPlayers()) {
         const dimKey = getDimensionKey(player.dimension.id);
         if (!this.config[dimKey].enabled) continue;
         this.checkPlayerPosition(player);
@@ -108,7 +109,7 @@ class WorldBorderManagerClass {
     system.runInterval(() => {
       if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.WORLD_BORDER)) return;
 
-      for (const player of world.getAllPlayers()) {
+      for (const player of realPlayers()) {
         const dimKey = getDimensionKey(player.dimension.id);
         const config = this.config[dimKey];
 

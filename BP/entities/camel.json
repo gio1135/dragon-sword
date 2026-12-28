@@ -13,7 +13,7 @@
         "minecraft:input_ground_controlled": {},
         "minecraft:dash_action": {
           "cooldown_time": 2.75,
-          "horizontal_momentum": 12.0,
+          "horizontal_momentum": 24.0,
           "vertical_momentum": 0.6
         },
         "minecraft:behavior.player_ride_tamed": {}
@@ -223,7 +223,9 @@
                 -0.5
               ]
             }
-          ]
+          ],
+          "on_rider_enter_event": "32k:unpark",
+          "on_rider_exit_event": "32k:park"
         }
       },
       "minecraft:camel_standing": {
@@ -281,6 +283,26 @@
         "minecraft:collision_box": {
           "width": 2.11,
           "height": 0.944
+        }
+      },
+      "32k:parked": {
+        "minecraft:behavior.timer_flag_1": {
+          "priority": 6,
+          "control_flags": [
+            "move"
+          ],
+          "duration_range": {
+            "min": 300.0,
+            "max": 300.0
+          }
+        },
+        "minecraft:timer": {
+          "looping": false,
+          "time": 300.0,
+          "time_down_event": {
+            "event": "32k:unpark",
+            "target": "self"
+          }
         }
       }
     },
@@ -359,7 +381,7 @@
       "minecraft:jump.static": {},
       "minecraft:can_climb": {},
       "minecraft:movement": {
-        "value": 0.09
+        "value": 0.12
       },
       "minecraft:despawn": {
         "despawn_from_distance": {}
@@ -397,16 +419,16 @@
         "probability": 0.001
       },
       "minecraft:behavior.random_stroll": {
-        "priority": 6,
+        "priority": 7,
         "speed_multiplier": 2
       },
       "minecraft:behavior.look_at_player": {
-        "priority": 7,
+        "priority": 8,
         "look_distance": 6.0,
         "probability": 0.02
       },
       "minecraft:behavior.random_look_around": {
-        "priority": 8
+        "priority": 9
       },
       "minecraft:variable_max_auto_step": {
         "base_value": 1.5625,
@@ -551,6 +573,31 @@
         "remove": {
           "component_groups": [
             "minecraft:camel_baby_sitting"
+          ]
+        }
+      },
+      "32k:park": {
+        "sequence": [
+          {
+            "remove": {
+              "component_groups": [
+                "32k:parked"
+              ]
+            }
+          },
+          {
+            "add": {
+              "component_groups": [
+                "32k:parked"
+              ]
+            }
+          }
+        ]
+      },
+      "32k:unpark": {
+        "remove": {
+          "component_groups": [
+            "32k:parked"
           ]
         }
       }

@@ -1,129 +1,61 @@
-import { world, system, EntityComponentTypes } from '@minecraft/server';
+import { system, EntityComponentTypes, MolangVariableMap } from '@minecraft/server';
 import { ClaimManager } from './manager.js';
 import { PermissionTypes } from './classes/data_model.js';
+import { SHOVEL_ID, getPreview, getSession } from './claiming.js';
+import { realPlayers } from '../../core/bot.js';
 
-const SHOVEL_ID = 'minecraft:golden_shovel';
+const LINE_PARTICLE = '32k:claim_line';
+const OUTLINE_RANGE = 48;
+const SUBCHUNK = 16;
+const OUTLINE_TICKS = 10;
+const PREVIEW_TICKS = 4;
+const FADE_SHARE = 0.5;
+const OPACITY = 0.7;
+const LINE_WIDTH = 0.04;
+const CHUNK_LINE_WIDTH = 0.015;
+const YELLOW = { red: 1, green: 0.9, blue: 0.2 };
+const WHITE = { red: 1, green: 1, blue: 1 };
+const GREEN = { red: 0.33, green: 1, blue: 0.33 };
+const RED = { red: 1, green: 0.33, blue: 0.33 };
+
+function drawLine(player, from, to, color, ticks, width = LINE_WIDTH) {
+  const length = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+  if (length <= 0) return;
+  const variables = new MolangVariableMap();
+  variables.setFloat('half_length', length / 2);
+  variables.setFloat('half_width', width);
+  variables.setFloat('along_x', (to.x - from.x) / length);
+  variables.setFloat('along_y', (to.y - from.y) / length);
+  variables.setFloat('along_z', (to.z - from.z) / length);
+  variables.setFloat('seconds', (ticks / 20) * (1 + FADE_SHARE));
+  variables.setFloat('fade', (ticks / 20) * FADE_SHARE);
+  variables.setFloat('opacity', OPACITY);
+  variables.setFloat('line_r', color.red);
+  variables.setFloat('line_g', color.green);
+  variables.setFloat('line_b', color.blue);
+  try {
+    player.spawnParticle(
+      LINE_PARTICLE,
+      { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2, z: (from.z + to.z) / 2 },
+      variables,
+    );
+  } catch (e) {}
+}
 
 system.runInterval(() => {
-  const players = world
-    .getAllPlayers()
+  for (const player of realPlayers()) {
+    const preview = player.dimension.id === 'minecraft:overworld' && getPreview(player);
+    if (preview) drawBox(player, preview, preview.blocked ? RED : GREEN, PREVIEW_TICKS);
+  }
+}, PREVIEW_TICKS);
+
+system.runInterval(() => {
+  const players = realPlayers()
     .filter((p) => p.dimension.id === 'minecraft:overworld');
 
   for (const player of players) {
     const playerData = ClaimManager.getOrCreatePlayer(player);
     if (!playerData) continue;
-    if (playerData.firstPoint && playerData.resizingClaimName === '') {
-      const fP = playerData.firstPoint;
-      const minSize = ClaimManager.settings.claimMinimumWidth || 8;
-
-      for (let yOffset = 0; yOffset < 3; yOffset += 0.5) {
-        try {
-          player.spawnParticle('minecraft:end_rod', {
-            x: fP.x + 0.5,
-            y: fP.y + 0.5 + yOffset,
-            z: fP.z + 0.5,
-          });
-        } catch (e) {}
-      }
-
-      const particle = 'minecraft:villager_happy';
-      const y = fP.y + 1.5;
-
-      const drawRect = (x, z, w, h) => {
-        for (let i = 0; i < w; i++) {
-          try {
-            player.spawnParticle(particle, { x: x + i + 0.5, y, z: z + 0.5 });
-          } catch (e) {}
-          try {
-            player.spawnParticle(particle, {
-              x: x + i + 0.5,
-              y,
-              z: z + h - 1 + 0.5,
-            });
-          } catch (e) {}
-        }
-        for (let i = 0; i < h; i++) {
-          try {
-            player.spawnParticle(particle, { x: x + 0.5, y, z: z + i + 0.5 });
-          } catch (e) {}
-          try {
-            player.spawnParticle(particle, {
-              x: x + w - 1 + 0.5,
-              y,
-              z: z + i + 0.5,
-            });
-          } catch (e) {}
-        }
-      };
-
-      drawRect(fP.x, fP.z, minSize, minSize);
-      drawRect(fP.x - minSize + 1, fP.z, minSize, minSize);
-      drawRect(fP.x - minSize + 1, fP.z - minSize + 1, minSize, minSize);
-      drawRect(fP.x, fP.z - minSize + 1, minSize, minSize);
-    }
-
-    if (playerData.firstPoint && playerData.resizingClaimName !== '') {
-      const anchor = playerData.firstPoint;
-      const target = {
-        x: Math.floor(player.location.x),
-        z: Math.floor(player.location.z),
-      };
-      const minSize = ClaimManager.settings.claimMinimumWidth || 8;
-
-      let previewX = target.x;
-      let previewZ = target.z;
-      let particle = 'minecraft:villager_happy';
-
-      const pd = playerData;
-      const claim = pd.claims.find((c) => c.name === pd.resizingClaimName);
-
-      if (claim) {
-        const oldWidth = Math.abs(claim.end.x - claim.start.x) + 1;
-        const oldLength = Math.abs(claim.end.z - claim.start.z) + 1;
-        const oldArea = oldWidth * oldLength;
-
-        const maxArea = pd.claimBlocks.amount + oldArea;
-
-        const newWidth = Math.abs(previewX - anchor.x) + 1;
-        const newLength = Math.abs(previewZ - anchor.z) + 1;
-        const newArea = newWidth * newLength;
-
-        if (newArea > maxArea) {
-          const ratio = Math.sqrt(maxArea / newArea);
-
-          const vecX = previewX - anchor.x;
-          const vecZ = previewZ - anchor.z;
-
-          const scaledVecX = vecX * ratio;
-          const scaledVecZ = vecZ * ratio;
-
-          previewX = Math.floor(anchor.x + scaledVecX);
-          previewZ = Math.floor(anchor.z + scaledVecZ);
-
-          particle = 'minecraft:villager_happy';
-        }
-      }
-
-      const dx = previewX >= anchor.x ? -1 : 1;
-      const dz = previewZ >= anchor.z ? -1 : 1;
-
-      const y = player.location.y + 1;
-
-      for (let i = 0; i < minSize; i++) {
-        const px = previewX + i * dx;
-        try {
-          player.spawnParticle(particle, { x: px + 0.5, y, z: previewZ + 0.5 });
-        } catch (e) {}
-      }
-
-      for (let i = 0; i < minSize; i++) {
-        const pz = previewZ + i * dz;
-        try {
-          player.spawnParticle(particle, { x: previewX + 0.5, y, z: pz + 0.5 });
-        } catch (e) {}
-      }
-    }
-
     const pLoc = player.location;
 
     let claimShovelOut = false;
@@ -141,15 +73,23 @@ system.runInterval(() => {
 
     if (!claimShovelOut && !playerData.showClaimParticles) continue;
 
+    const resizing = getSession(player)?.claim;
     ClaimManager.runInAllClaims((claim) => {
-      if (!claim || !claim.start || !claim.end) return;
+      if (!claim || !claim.start || !claim.end || claim === resizing) return;
+      if (!isClaimNear(claim, pLoc)) return;
 
-      showClaimParticles(player, claim, pLoc, claimShovelOut);
+      showClaimParticles(player, claim, claimShovelOut);
     });
   }
-}, 10);
+}, OUTLINE_TICKS);
 
-function showClaimParticles(player, claim, pLoc, claimShovelOut) {
+function isClaimNear(claim, pLoc) {
+  const dx = Math.max(Math.min(claim.start.x, claim.end.x) - pLoc.x, 0, pLoc.x - Math.max(claim.start.x, claim.end.x));
+  const dz = Math.max(Math.min(claim.start.z, claim.end.z) - pLoc.z, 0, pLoc.z - Math.max(claim.start.z, claim.end.z));
+  return Math.hypot(dx, dz) <= OUTLINE_RANGE;
+}
+
+function showClaimParticles(player, claim, claimShovelOut) {
   const isOwner = claim.getOwnerData(ClaimManager.database)?.id === player.id;
   const canEnter = claim.hasPermission(
     PermissionTypes.ENTER_CLAIM,
@@ -171,72 +111,49 @@ function showClaimParticles(player, claim, pLoc, claimShovelOut) {
   }
 
   if (shouldRender) {
-    const particleType = !canEnter
-      ? 'minecraft:villager_angry'
-      : 'minecraft:villager_happy';
-
-    const minX = Math.min(claim.start.x, claim.end.x);
-    const maxX = Math.max(claim.start.x, claim.end.x);
-    const minZ = Math.min(claim.start.z, claim.end.z);
-    const maxZ = Math.max(claim.start.z, claim.end.z);
-
-    renderClaimBox(player, minX, minZ, maxX, maxZ, pLoc, particleType);
+    const color = isOwner ? GREEN : canEnter ? WHITE : RED;
+    drawBox(player, claim, color, OUTLINE_TICKS);
   }
 }
 
-function renderClaimBox(player, minX, minZ, maxX, maxZ, pLoc, particleType) {
-  const subchunkHeight = 16;
-  const feetSubchunkY = Math.floor(pLoc.y / subchunkHeight) * subchunkHeight;
-  const headSubchunkY =
-    Math.floor((pLoc.y + 1.62) / subchunkHeight) * subchunkHeight;
+function chunkBordersBetween(min, max) {
+  const borders = [];
+  for (let border = (Math.floor(min / SUBCHUNK) + 1) * SUBCHUNK; border < max; border += SUBCHUNK) borders.push(border);
+  return borders;
+}
 
-  const subchunksToRender = new Set();
-  subchunksToRender.add(feetSubchunkY);
-  subchunksToRender.add(headSubchunkY);
+function drawBox(player, { start, end }, color, ticks) {
+  const pLoc = player.location;
+  const minX = Math.min(start.x, end.x);
+  const maxX = Math.max(start.x, end.x) + 1;
+  const minZ = Math.min(start.z, end.z);
+  const maxZ = Math.max(start.z, end.z) + 1;
+  const bottom = Math.floor(pLoc.y / SUBCHUNK) * SUBCHUNK;
+  const top = (Math.floor((pLoc.y + 1.62) / SUBCHUNK) + 1) * SUBCHUNK;
 
-  const density = 2.0;
-
-  const spawnLine = (x1, z1, x2, z2, y) => {
-    const len = Math.sqrt(Math.pow(x2 - x1, 2) + Math.pow(z2 - z1, 2));
-
-    const steps = Math.ceil(len / density);
-    for (let i = 0; i <= steps; i++) {
-      const t = steps > 0 ? i / steps : 0;
-      const x = x1 + (x2 - x1) * t;
-      const z = z1 + (z2 - z1) * t;
-
-      try {
-        player.spawnParticle(particleType, { x: x + 0.5, y: y, z: z + 0.5 });
-      } catch (e) {}
+  const drawWall = (min, max, center, wallDistance, at) => {
+    if (wallDistance > OUTLINE_RANGE) return;
+    const reach = Math.sqrt(OUTLINE_RANGE ** 2 - wallDistance ** 2);
+    const from = Math.max(min, center - reach);
+    const to = Math.min(max, center + reach);
+    if (from >= to) return;
+    for (let y = bottom; y <= top; y += SUBCHUNK) {
+      drawLine(player, at(from, y), at(to, y), color, ticks);
     }
   };
 
-  const spawnVerticalLine = (x, z, bottomY, topY) => {
-    const height = topY - bottomY;
-    const steps = Math.ceil(height / density);
-    for (let i = 0; i <= steps; i++) {
-      const y = bottomY + i * density;
-      try {
-        player.spawnParticle(particleType, { x: x + 0.5, y: y, z: z + 0.5 });
-      } catch (e) {}
-    }
+  const drawPost = (x, z, postColor, width) => {
+    if (Math.hypot(x - pLoc.x, z - pLoc.z) > OUTLINE_RANGE) return;
+    drawLine(player, { x, y: bottom, z }, { x, y: top, z }, postColor, ticks, width);
   };
 
-  subchunksToRender.forEach((baseY) => {
-    const topY = baseY + subchunkHeight;
-    spawnLine(minX, minZ, maxX, minZ, baseY);
-    spawnLine(maxX, minZ, maxX, maxZ, baseY);
-    spawnLine(maxX, maxZ, minX, maxZ, baseY);
-    spawnLine(minX, maxZ, minX, minZ, baseY);
-
-    spawnLine(minX, minZ, maxX, minZ, topY);
-    spawnLine(maxX, minZ, maxX, maxZ, topY);
-    spawnLine(maxX, maxZ, minX, maxZ, topY);
-    spawnLine(minX, maxZ, minX, minZ, topY);
-
-    spawnVerticalLine(minX, minZ, baseY, topY);
-    spawnVerticalLine(maxX, minZ, baseY, topY);
-    spawnVerticalLine(maxX, maxZ, baseY, topY);
-    spawnVerticalLine(minX, maxZ, baseY, topY);
-  });
+  for (const z of [minZ, maxZ]) {
+    drawWall(minX, maxX, pLoc.x, Math.abs(z - pLoc.z), (x, y) => ({ x, y, z }));
+    for (const x of [minX, maxX]) drawPost(x, z, color, LINE_WIDTH);
+    for (const x of chunkBordersBetween(minX, maxX)) drawPost(x, z, YELLOW, CHUNK_LINE_WIDTH);
+  }
+  for (const x of [minX, maxX]) {
+    drawWall(minZ, maxZ, pLoc.z, Math.abs(x - pLoc.x), (z, y) => ({ x, y, z }));
+    for (const z of chunkBordersBetween(minZ, maxZ)) drawPost(x, z, YELLOW, CHUNK_LINE_WIDTH);
+  }
 }

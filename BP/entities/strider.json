@@ -80,7 +80,9 @@
                 -0.2
               ]
             }
-          ]
+          ],
+          "on_rider_enter_event": "32k:unpark",
+          "on_rider_exit_event": "32k:park"
         },
         "minecraft:item_controllable": {
           "control_items": "warped_fungus_on_a_stick"
@@ -137,7 +139,9 @@
                 -0.2
               ]
             }
-          ]
+          ],
+          "on_rider_enter_event": "32k:unpark",
+          "on_rider_exit_event": "32k:park"
         }
       },
       "minecraft:strider_parent_jockey": {
@@ -335,7 +339,7 @@
           "sink_delta": 0.01
         },
         "minecraft:behavior.move_to_liquid": {
-          "priority": 7,
+          "priority": 8,
           "search_range": 16,
           "search_height": 10,
           "goal_radius": 0.9,
@@ -343,8 +347,31 @@
           "search_count": 30
         },
         "minecraft:behavior.random_stroll": {
-          "priority": 8,
+          "priority": 9,
           "speed_multiplier": 0.8
+        }
+      },
+      "32k:parked": {
+        "minecraft:behavior.timer_flag_1": {
+          "priority": 7,
+          "control_flags": [
+            "move"
+          ],
+          "duration_range": {
+            "min": 300.0,
+            "max": 300.0
+          }
+        },
+        "minecraft:timer": {
+          "looping": false,
+          "time": {
+            "min": 300.0,
+            "max": 300.0
+          },
+          "time_down_event": {
+            "event": "32k:unpark",
+            "target": "self"
+          }
         }
       }
     },
@@ -438,12 +465,12 @@
       "minecraft:spawn_egg_interaction": {},
       "minecraft:physics": {},
       "minecraft:behavior.look_at_player": {
-        "priority": 9,
+        "priority": 10,
         "look_distance": 6.0,
         "probability": 0.02
       },
       "minecraft:behavior.random_look_around": {
-        "priority": 10
+        "priority": 11
       },
       "minecraft:behavior.panic": {
         "priority": 3,
@@ -612,6 +639,20 @@
         "add": {
           "component_groups": [
             "minecraft:strider_pathing_behaviors"
+          ]
+        }
+      },
+      "32k:park": {
+        "add": {
+          "component_groups": [
+            "32k:parked"
+          ]
+        }
+      },
+      "32k:unpark": {
+        "remove": {
+          "component_groups": [
+            "32k:parked"
           ]
         }
       }

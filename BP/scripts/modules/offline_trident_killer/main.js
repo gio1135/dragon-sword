@@ -8,6 +8,7 @@ import {
 import { DS } from '../../core/ds.js';
 import { mobXpTable, DEFAULT_XP, EQUIPMENT_BONUS, BABY_ZOMBIE_XP, XP_PER_ORB, rollXp } from './xpTable.js';
 import { rollMissingLoot } from './lootSimulator.js';
+import { isBot } from '../../core/bot.js';
 
 const PREFIX = '§7[§6Trident killer§7]';
 
@@ -230,9 +231,9 @@ function findNearestPlayer(dimension, location) {
   const [player] = dimension.getPlayers({
     location,
     maxDistance: getLooterRange(),
-    closest: 1,
+    closest: 2,
     excludeGameModes: [GameMode.Spectator]
-  });
+  }).filter((candidate) => !isBot(candidate));
   return player;
 }
 

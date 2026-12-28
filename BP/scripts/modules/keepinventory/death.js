@@ -12,6 +12,7 @@ import {
   GEAR_DAMAGE,
   getSetting,
 } from './config.js';
+import { isBot } from '../../core/bot.js';
 
 const JADE_MARKER_NAME = '§r§0§w§r';
 const JADE_BACKUP_PROPERTY = 'jawa:mirrorBackup';
@@ -323,6 +324,7 @@ function getEnchantmentLevel(enchantable, id) {
 }
 
 world.afterEvents.playerSpawn.subscribe(({ player }) => {
+  if (isBot(player)) return;
   const offlineKey = `32k:pending_death_${player.id}`;
   const offlineRaw = world.getDynamicProperty(offlineKey);
   if (typeof offlineRaw === 'string') {

@@ -18,6 +18,7 @@ import {
   ValidateMining,
   RunChainBreak2,
 } from "./break_handler.js";
+import { realPlayers } from "../../core/bot.js";
 
 const BREAK_QUEUE = new Map();
 const VEIN_LIMIT = 256;
@@ -87,7 +88,7 @@ class HighlightManager {
     session.lightsMap.delete(locId);
     session.blockSet.delete(locId);
     if (session.blockSet.size === 0) {
-      const player = world.getAllPlayers().find((p) => p.id === playerId);
+      const player = realPlayers().find((p) => p.id === playerId);
       if (player) player.onScreenDisplay.setActionBar("");
     }
   }
@@ -813,7 +814,7 @@ class HighlightManager {
     }
 
     const allEntityTypes = OUTLINE_STYLES.map((s) => s.entity);
-    for (const player of world.getAllPlayers()) {
+    for (const player of realPlayers()) {
       if (!player.isValid) continue;
       try {
         for (const typeId of allEntityTypes) {

@@ -23,7 +23,7 @@
       },
       "minecraft:behavior.look_at_player": {
         "look_distance": 6,
-        "priority": 8
+        "priority": 9
       },
       "minecraft:behavior.mount_pathing": {
         "priority": 3,
@@ -32,7 +32,7 @@
         "track_target": true
       },
       "minecraft:behavior.random_look_around": {
-        "priority": 9
+        "priority": 10
       },
       "minecraft:behavior.random_look_around_and_sit": {
         "min_look_time": 80,
@@ -48,7 +48,7 @@
         "random_look_around_cooldown": 5
       },
       "minecraft:behavior.random_stroll": {
-        "priority": 7,
+        "priority": 8,
         "speed_multiplier": 2
       },
       "minecraft:breathable": {
@@ -154,7 +154,7 @@
         ]
       },
       "minecraft:movement": {
-        "value": 0.09
+        "value": 0.12
       },
       "minecraft:movement.basic": {},
       "minecraft:nameable": {},
@@ -191,7 +191,9 @@
             ],
             "min_rider_count": 1
           }
-        ]
+        ],
+        "on_rider_enter_event": "32k:unpark",
+        "on_rider_exit_event": "32k:park"
       },
       "minecraft:type_family": {
         "family": [
@@ -213,7 +215,7 @@
         },
         "minecraft:dash_action": {
           "cooldown_time": 2.75,
-          "horizontal_momentum": 12.0,
+          "horizontal_momentum": 24.0,
           "vertical_momentum": 0.6
         },
         "minecraft:input_ground_controlled": {},
@@ -436,6 +438,29 @@
             }
           ]
         }
+      },
+      "32k:parked": {
+        "minecraft:behavior.timer_flag_1": {
+          "priority": 7,
+          "control_flags": [
+            "move"
+          ],
+          "duration_range": {
+            "min": 300.0,
+            "max": 300.0
+          }
+        },
+        "minecraft:timer": {
+          "looping": false,
+          "time": {
+            "min": 300.0,
+            "max": 300.0
+          },
+          "time_down_event": {
+            "event": "32k:unpark",
+            "target": "self"
+          }
+        }
       }
     },
     "events": {
@@ -518,6 +543,31 @@
         "remove": {
           "component_groups": [
             "minecraft:camel_husk_with_no_hostile_rider"
+          ]
+        }
+      },
+      "32k:park": {
+        "sequence": [
+          {
+            "remove": {
+              "component_groups": [
+                "32k:parked"
+              ]
+            }
+          },
+          {
+            "add": {
+              "component_groups": [
+                "32k:parked"
+              ]
+            }
+          }
+        ]
+      },
+      "32k:unpark": {
+        "remove": {
+          "component_groups": [
+            "32k:parked"
           ]
         }
       }

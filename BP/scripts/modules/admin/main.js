@@ -7,6 +7,22 @@ import { FeatureFlags } from '../../core/feature_flags.js';
 import { openOfflineTridentKillerMenu } from '../offline_trident_killer/main.js';
 import { MODULES } from '../../core/generated_registry.js';
 
+function syncAdminUI() {
+  try {
+    world.getDynamicProperty(FeatureFlags.KEY);
+    system.sendScriptEvent('32k:admin_ui_sync', FeatureFlags.getFlags()['admin_ui'] === true ? '1' : '0');
+  } catch {
+  }
+}
+
+system.afterEvents.scriptEventReceive.subscribe(
+  ({ id }) => {
+    if (id === '32k:admin_ui_request') system.run(syncAdminUI);
+  },
+  { namespaces: ['32k'] },
+);
+system.run(syncAdminUI);
+
 async function openFeatureTogglesUI(player) {
   const flags = FeatureFlags.getFlags();
   const form = DS.ui.modal('Feature toggles');
@@ -121,6 +137,7 @@ function openAdminMenu(player) {
   try { adminUiEnabled = FeatureFlags.getFlags()['admin_ui'] === true; } catch { adminUiEnabled = false; }
   ui.button(adminUiEnabled ? 'Admin UIs: ON' : 'Admin UIs: OFF', () => {
     FeatureFlags.setEnabled('admin_ui', !adminUiEnabled);
+    syncAdminUI();
     system.run(() => openAdminMenu(player));
   });
 
@@ -150,13 +167,15 @@ function openAdminMenu(player) {
     })
     .button('Dynamic lights', () => {
       player.runCommand('scriptevent 32k:open_dynamic_lights_admin');
-    })
-    .button('Holobuild', () => {
+    });
+  if (adminUiEnabled) {
+    ui.button('Holobuild', () => {
       player.runCommand('scriptevent 32k:open_holobuild_admin');
-    })
-    .button('Jade', () => {
-      player.runCommand('scriptevent 32k:open_jade_admin');
-    })
+    });
+  }
+  ui.button('Jade', () => {
+    player.runCommand('scriptevent 32k:open_jade_admin');
+  })
     .button('Villager news settings', () => {
       player.runCommand('scriptevent 32k:open_vn');
     })

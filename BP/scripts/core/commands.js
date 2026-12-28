@@ -7,7 +7,7 @@ import {
 } from '@minecraft/server';
 import { ClaimUI } from '../modules/land_claims/ui.js';
 import { handleStuck } from '../modules/land_claims/stuck.js';
-import { handleShovelInteraction } from '../modules/land_claims/main.js';
+import { getSession, markCorner, startClaim } from '../modules/land_claims/claiming.js';
 import { highlightManager } from '../modules/vein_mining/highlight.js';
 
 system.beforeEvents.startup.subscribe(({ customCommandRegistry }) => {
@@ -40,12 +40,7 @@ system.beforeEvents.startup.subscribe(({ customCommandRegistry }) => {
 
   const handleClaim = (player, action) => {
     if (action === 'corner' || action === '1' || action === '2' || action === 'set') {
-      const loc = {
-        x: Math.floor(player.location.x),
-        y: Math.floor(player.location.y),
-        z: Math.floor(player.location.z)
-      };
-      handleShovelInteraction(player, loc);
+      if (getSession(player) || startClaim(player)) markCorner(player);
       return;
     }
     ClaimUI.openMainMenu(player);

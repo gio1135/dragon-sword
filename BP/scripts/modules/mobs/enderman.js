@@ -1,8 +1,9 @@
 import { system, world } from '@minecraft/server';
+import { isBot, realPlayers } from '../../core/bot.js';
 
 system.runInterval(() => {
   const seenEndermen = new Set();
-  for (const player of world.getAllPlayers()) {
+  for (const player of realPlayers()) {
     if (!player.isValid) continue;
     const dimension = player.dimension;
     let endermen;
@@ -31,7 +32,7 @@ system.runInterval(() => {
         const players = dimension.getPlayers({
           location: enderman.location,
           maxDistance: 32,
-        });
+        }).filter((player) => !isBot(player));
         if (players.length > 0) {
           const target = players[0];
 

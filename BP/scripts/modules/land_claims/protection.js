@@ -3,6 +3,7 @@ import { ClaimManager } from './manager.js';
 import { PermissionTypes } from './classes/data_model.js';
 import { DS } from '../../core/ds.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
+import { isBot, realPlayers } from '../../core/bot.js';
 
 const SHOVEL_ID = 'minecraft:golden_shovel';
 
@@ -855,7 +856,7 @@ function clearClaimActionBar(player, state) {
 system.runInterval(() => {
   if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.LAND_CLAIMS)) {
     if (PLAYER_CLAIM_STATE.size > 0) {
-      for (const player of world.getAllPlayers()) {
+      for (const player of realPlayers()) {
         const state = PLAYER_CLAIM_STATE.get(player.id);
         clearClaimActionBar(player, state);
       }
@@ -866,7 +867,7 @@ system.runInterval(() => {
 
   const now = system.currentTick;
 
-  for (const player of world.getAllPlayers()) {
+  for (const player of realPlayers()) {
     let state = PLAYER_CLAIM_STATE.get(player.id);
     if (!state) {
       state = {
@@ -977,7 +978,7 @@ system.runInterval(() => {
 // pre-death safe position is stale and can send them straight back to where
 // they died, so treat the actual spawn point as the new baseline.
 world.afterEvents.playerSpawn.subscribe(({ player }) => {
-  if (!player?.isValid) return;
+  if (!player?.isValid || isBot(player)) return;
 
   const location = { ...player.location };
   PLAYER_POSITIONS.set(player.id, location);

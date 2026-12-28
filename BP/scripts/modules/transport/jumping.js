@@ -1,5 +1,6 @@
 import { world, system } from '@minecraft/server';
 import { FeatureFlags } from '../../core/feature_flags.js';
+import { isBot, realPlayers } from '../../core/bot.js';
 
 const PUSH_PER_LEVEL = 0.05;
 const MAX_LEVELS = 5;
@@ -12,7 +13,7 @@ const joinedAt = new Map();
 const wasOnGround = new Set();
 
 world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
-  if (initialSpawn) joinedAt.set(player.id, system.currentTick);
+  if (initialSpawn && !isBot(player)) joinedAt.set(player.id, system.currentTick);
 });
 
 world.afterEvents.effectAdd.subscribe(({ entity, effect }) => {
@@ -48,7 +49,7 @@ function pushForward(player) {
 }
 
 system.runInterval(() => {
-  for (const player of world.getAllPlayers()) {
+  for (const player of realPlayers()) {
     try {
       if (player.isOnGround) {
         wasOnGround.add(player.id);

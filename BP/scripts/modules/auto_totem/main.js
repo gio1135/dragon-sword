@@ -6,11 +6,12 @@ const LOW_HEALTH = 6;
 const ALERT_TAG = '32k:hp_alert';
 
 import { FeatureFlags } from '../../core/feature_flags.js';
+import { realPlayers } from '../../core/bot.js';
 
 system.runInterval(() => {
   if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.AUTO_TOTEM)) return;
 
-  for (const player of world.getAllPlayers()) {
+  for (const player of realPlayers()) {
     try {
       const health = player.getComponent('minecraft:health');
       if (!health || health.currentValue <= 0) {
