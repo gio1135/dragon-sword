@@ -14,7 +14,7 @@ Nothing requires admin intervention. Every player has just as much power as the 
 - **[Mounts](https://github.com/gio1135/dragon-sword/wiki/Mounts)**: Every mount has a reason to use it
 - **[Mobs and combat](https://github.com/gio1135/dragon-sword/wiki/Mobs-and-combat)**: Smarter skeletons and endermen, auto totem, and faster healing
 - **[Items and recipes](https://github.com/gio1135/dragon-sword/wiki/Items-and-recipes)**: Bigger stacks and more recipes
-- **[Trades and loot](https://github.com/gio1135/dragon-sword/wiki/Trades-and-loot)**: New villager trades and changed chests
+- **[Trades and loot](https://github.com/gio1135/dragon-sword/wiki/Trades-and-loot)**: Trial keys for enchanted books and changed chests
 - **[Commands](https://github.com/gio1135/dragon-sword/wiki/Commands)**
 - **[Admin menu](https://github.com/gio1135/dragon-sword/wiki/Admin-menu)**
 
