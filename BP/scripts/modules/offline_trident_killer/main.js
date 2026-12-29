@@ -3,13 +3,12 @@ import {
   system,
   ItemStack,
   EquipmentSlot,
-  GameMode,
-  CommandPermissionLevel,
-  CustomCommandStatus,
-  CustomCommandParamType
+  GameMode
 } from '@minecraft/server';
+import { DS } from '../../core/ds.js';
 import { mobXpTable, DEFAULT_XP, EQUIPMENT_BONUS, BABY_ZOMBIE_XP, XP_PER_ORB, rollXp } from './xpTable.js';
 import { rollMissingLoot } from './lootSimulator.js';
+import { isBot } from '../../core/bot.js';
 
 const PREFIX = '§7[§6Trident killer§7]';
 
@@ -41,132 +40,111 @@ const EQUIPMENT_SLOTS = [
   EquipmentSlot.Mainhand,
   EquipmentSlot.Offhand
 ];
+const trackedThrowers = new Map();
+let initialized = false;
 
 export function initTridentTracker() {
+  if (initialized) return;
+  initialized = true;
   world.afterEvents.entitySpawn.subscribe(onTridentSpawn);
   world.afterEvents.entityDie.subscribe(onEntityDie);
+}
 
-  system.beforeEvents.startup.subscribe(({ customCommandRegistry }) => {
-    customCommandRegistry.registerCommand(
-      {
-        name: '32k:otk_toggle',
-        description: 'Enable or disable offline trident killer',
-        permissionLevel: CommandPermissionLevel.GameDirectors
-      },
-      () => {
-        system.run(toggleEnabled);
-        return { status: CustomCommandStatus.Success };
-      }
-    );
-    customCommandRegistry.registerCommand(
-      {
-        name: '32k:otk_debug',
-        description: "Show offline trident killer's extra drops in chat",
-        permissionLevel: CommandPermissionLevel.GameDirectors
-      },
-      () => {
-        system.run(toggleDebug);
-        return { status: CustomCommandStatus.Success };
-      }
-    );
-    customCommandRegistry.registerCommand(
-      {
-        name: '32k:otk_range',
-        description: 'Set how close a player must be to the trident to lend it their looting',
-        permissionLevel: CommandPermissionLevel.GameDirectors,
-        optionalParameters: [{ name: 'blocks', type: CustomCommandParamType.Integer }]
-      },
-      (origin, blocks) => {
-        if (blocks === undefined) {
-          return { status: CustomCommandStatus.Success, message: `${PREFIX} Looting range is §f${getLooterRange()}§7 blocks` };
-        }
-        if (blocks < MIN_LOOTER_RANGE || blocks > MAX_LOOTER_RANGE) {
-          return {
-            status: CustomCommandStatus.Failure,
-            message: `Range must be between ${MIN_LOOTER_RANGE} and ${MAX_LOOTER_RANGE} blocks`
-          };
-        }
-        system.run(() => setLooterRange(blocks));
-        return { status: CustomCommandStatus.Success };
-      }
-    );
-  });
+export function openOfflineTridentKillerMenu(player) {
+  if (!player?.isValid || player.commandPermissionLevel < 1) return;
 
-  system.afterEvents.scriptEventReceive.subscribe((event) => {
-    if (event.sourceEntity?.typeId !== 'minecraft:player') return;
-    if (event.id === '32k:otk_toggle' || event.id === 'otk:toggle') toggleEnabled();
-    if (event.id === '32k:otk_debug' || event.id === 'otk:debug') toggleDebug();
-    if (event.id === '32k:otk_range' || event.id === 'otk:range') {
-      const blocks = Number.parseInt(event.message, 10);
-      if (blocks >= MIN_LOOTER_RANGE && blocks <= MAX_LOOTER_RANGE) setLooterRange(blocks);
-    }
-  });
+  DS.ui
+    .menu(player, 'Offline trident killer')
+    .toggle('Enabled', isEnabled(), (on) => world.setDynamicProperty(ENABLED_PROPERTY, on))
+    .toggle('Show extra drops in chat', isDebug(), (on) => world.setDynamicProperty(DEBUG_PROPERTY, on))
+    .slider('Looting range', getLooterRange(), MIN_LOOTER_RANGE, MAX_LOOTER_RANGE, (range) => world.setDynamicProperty(RANGE_PROPERTY, range))
+    .back(() => DS.events.emit('32k:admin_open', { player }))
+    .show();
 }
 
 function isEnabled() {
-  return world.getDynamicProperty(ENABLED_PROPERTY) ?? true;
+  try {
+    return world.getDynamicProperty(ENABLED_PROPERTY) ?? true;
+  } catch (e) {
+    return true;
+  }
 }
 
 function isDebug() {
-  return world.getDynamicProperty(DEBUG_PROPERTY) ?? false;
+  try {
+    return world.getDynamicProperty(DEBUG_PROPERTY) ?? false;
+  } catch (e) {
+    return false;
+  }
 }
 
 function getLooterRange() {
   return world.getDynamicProperty(RANGE_PROPERTY) ?? DEFAULT_LOOTER_RANGE;
 }
 
-function setLooterRange(blocks) {
-  world.setDynamicProperty(RANGE_PROPERTY, blocks);
-  world.sendMessage(`${PREFIX} Looting range set to §f${blocks}§7 blocks`);
-}
-
-function toggleEnabled() {
-  const enabled = !isEnabled();
-  world.setDynamicProperty(ENABLED_PROPERTY, enabled);
-  world.sendMessage(`${PREFIX} ${enabled ? '§aEnabled' : '§cDisabled'}`);
-}
-
-function toggleDebug() {
-  const debug = !isDebug();
-  world.setDynamicProperty(DEBUG_PROPERTY, debug);
-  world.sendMessage(`${PREFIX} Debug ${debug ? '§aon' : '§coff'}`);
-}
-
 function onTridentSpawn(event) {
-  if (!isEnabled()) return;
-
   const entity = event.entity;
-  if (entity.typeId !== 'minecraft:thrown_trident') return;
-
   try {
-    const owner = entity.getComponent('minecraft:projectile')?.owner;
-    if (owner?.typeId !== 'minecraft:player') return;
-
-    entity.setDynamicProperty(THROWER_ID_PROPERTY, owner.id);
-  } catch (e) {}
+    if (entity.typeId !== 'minecraft:thrown_trident') return;
+  } catch (e) {
+    return;
+  }
+  let attempts = 0;
+  const tagThrower = () => {
+    try {
+      if (!entity.isValid) return;
+      const owner = entity.getComponent('minecraft:projectile')?.owner;
+      if (owner?.typeId === 'minecraft:player') {
+        const record = { id: owner.id, name: owner.name };
+        trackedThrowers.set(entity.id, record);
+        while (trackedThrowers.size > 2048) trackedThrowers.delete(trackedThrowers.keys().next().value);
+        for (const [key, value] of [[THROWER_ID_PROPERTY, record.id], [LEGACY_THROWER_ID_PROPERTY, record.id], [LEGACY_THROWER_NAME_PROPERTY, record.name]]) {
+          try {
+            entity.setDynamicProperty(key, value);
+          } catch (e) {
+            if (isDebug()) console.warn(`${PREFIX} Could not save ${key} on a thrown trident: ${e}`);
+          }
+        }
+        return;
+      }
+    } catch (e) {
+      if (isDebug()) console.warn(`${PREFIX} Could not tag a thrown trident: ${e}`);
+    }
+    if (attempts++ < 8) system.runTimeout(tagThrower, 1);
+  };
+  system.runTimeout(tagThrower, 1);
 }
 
 function onEntityDie(event) {
   if (!isEnabled()) return;
 
   const { deadEntity, damageSource } = event;
-
-  const trident = damageSource.damagingProjectile;
-  if (trident?.typeId !== 'minecraft:thrown_trident') return;
-
-  let isThrowerOnline;
+  let trident;
   try {
-    isThrowerOnline = checkThrowerOnline(trident);
+    trident = damageSource?.damagingProjectile;
   } catch (e) {
     return;
   }
+  const tridentId = entityId(trident);
+  const cached = tridentId && trackedThrowers.get(tridentId);
+  try {
+    if (trident?.typeId !== 'minecraft:thrown_trident' && !cached) return;
+  } catch (e) {
+    if (!cached) return;
+  }
+
+  const isThrowerOnline = checkThrowerOnline(trident, cached);
 
   if (isThrowerOnline !== false) return;
+  if (tridentId) trackedThrowers.delete(tridentId);
   if (!world.gameRules.doMobLoot) return;
 
   const dimension = deadEntity.dimension;
   const location = deadEntity.location;
-  const tridentLocation = trident.isValid ? trident.location : location;
+  let tridentLocation = location;
+  try {
+    if (trident?.isValid) tridentLocation = trident.location;
+  } catch (e) {}
   const mob = snapshotMob(deadEntity);
 
   const xpAmount = calculateXp(deadEntity, mob);
@@ -189,15 +167,39 @@ function onEntityDie(event) {
   }
 }
 
-function checkThrowerOnline(trident) {
-  const throwerId = trident.getDynamicProperty(THROWER_ID_PROPERTY) ?? trident.getDynamicProperty(LEGACY_THROWER_ID_PROPERTY);
+function entityId(entity) {
+  try {
+    return entity?.id;
+  } catch (e) {
+    return undefined;
+  }
+}
+
+function propertyOf(entity, name) {
+  try {
+    return entity?.getDynamicProperty(name);
+  } catch (e) {
+    return undefined;
+  }
+}
+
+function checkThrowerOnline(trident, cached) {
+  const throwerId = propertyOf(trident, THROWER_ID_PROPERTY) ?? propertyOf(trident, LEGACY_THROWER_ID_PROPERTY) ?? cached?.id;
   if (throwerId) {
-    return world.getAllPlayers().some((p) => p.id === throwerId);
+    try {
+      return world.getAllPlayers().some((p) => p.id === throwerId);
+    } catch (e) {
+      return undefined;
+    }
   }
 
-  const throwerName = trident.getDynamicProperty(LEGACY_THROWER_NAME_PROPERTY);
+  const throwerName = propertyOf(trident, LEGACY_THROWER_NAME_PROPERTY) ?? cached?.name;
   if (throwerName) {
-    return world.getAllPlayers().some((p) => p.name === throwerName);
+    try {
+      return world.getAllPlayers().some((p) => p.name === throwerName);
+    } catch (e) {
+      return undefined;
+    }
   }
 
   return undefined;
@@ -217,9 +219,9 @@ function findNearestPlayer(dimension, location) {
   const [player] = dimension.getPlayers({
     location,
     maxDistance: getLooterRange(),
-    closest: 1,
+    closest: 2,
     excludeGameModes: [GameMode.Spectator]
-  });
+  }).filter((candidate) => !isBot(candidate));
   return player;
 }
 

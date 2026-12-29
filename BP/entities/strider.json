@@ -1,5 +1,5 @@
 {
-  "format_version": "1.26.50",
+  "format_version": "1.26.60",
   "minecraft:entity": {
     "description": {
       "identifier": "minecraft:strider",
@@ -65,19 +65,24 @@
           ]
         },
         "minecraft:rideable": {
+          "dismount_mode": "look_direction",
           "seat_count": 1,
           "crouching_skip_interact": true,
           "family_types": [
             "player"
           ],
           "interact_text": "action.interact.ride.strider",
-          "seats": {
-            "position": [
-              0.0,
-              1.7,
-              -0.2
-            ]
-          }
+          "seats": [
+            {
+              "position": [
+                0.0,
+                1.7,
+                -0.2
+              ]
+            }
+          ],
+          "on_rider_enter_event": "32k:unpark",
+          "on_rider_exit_event": "32k:park"
         },
         "minecraft:item_controllable": {
           "control_items": "warped_fungus_on_a_stick"
@@ -126,13 +131,17 @@
             "zombie_pigman"
           ],
           "interact_text": "action.interact.ride.strider",
-          "seats": {
-            "position": [
-              0.0,
-              1.7,
-              -0.2
-            ]
-          }
+          "seats": [
+            {
+              "position": [
+                0.0,
+                1.7,
+                -0.2
+              ]
+            }
+          ],
+          "on_rider_enter_event": "32k:unpark",
+          "on_rider_exit_event": "32k:park"
         }
       },
       "minecraft:strider_parent_jockey": {
@@ -149,13 +158,15 @@
           "family_types": [
             "strider"
           ],
-          "seats": {
-            "position": [
-              0.0,
-              1.7,
-              0.0
-            ]
-          }
+          "seats": [
+            {
+              "position": [
+                0.0,
+                1.7,
+                0.0
+              ]
+            }
+          ]
         }
       },
       "minecraft:strider_baby": {
@@ -328,7 +339,7 @@
           "sink_delta": 0.01
         },
         "minecraft:behavior.move_to_liquid": {
-          "priority": 7,
+          "priority": 8,
           "search_range": 16,
           "search_height": 10,
           "goal_radius": 0.9,
@@ -336,8 +347,31 @@
           "search_count": 30
         },
         "minecraft:behavior.random_stroll": {
-          "priority": 8,
+          "priority": 9,
           "speed_multiplier": 0.8
+        }
+      },
+      "32k:parked": {
+        "minecraft:behavior.timer_flag_1": {
+          "priority": 7,
+          "control_flags": [
+            "move"
+          ],
+          "duration_range": {
+            "min": 300.0,
+            "max": 300.0
+          }
+        },
+        "minecraft:timer": {
+          "looping": false,
+          "time": {
+            "min": 300.0,
+            "max": 300.0
+          },
+          "time_down_event": {
+            "event": "32k:unpark",
+            "target": "self"
+          }
         }
       }
     },
@@ -431,21 +465,16 @@
       "minecraft:spawn_egg_interaction": {},
       "minecraft:physics": {},
       "minecraft:behavior.look_at_player": {
-        "priority": 9,
+        "priority": 10,
         "look_distance": 6.0,
         "probability": 0.02
       },
       "minecraft:behavior.random_look_around": {
-        "priority": 10
+        "priority": 11
       },
       "minecraft:behavior.panic": {
         "priority": 3,
-        "speed_multiplier": 1.1,
-        "panic_sound": "panic",
-        "sound_interval": {
-          "range_min": 1.0,
-          "range_max": 3.0
-        }
+        "speed_multiplier": 1.1
       },
       "minecraft:behavior.tempt": {
         "priority": 5,
@@ -454,18 +483,13 @@
           "warped_fungus",
           "warped_fungus_on_a_stick"
         ],
-        "can_tempt_while_ridden": true,
-        "tempt_sound": "tempt",
-        "sound_interval": {
-          "range_min": 2.0,
-          "range_max": 5.0
-        }
+        "can_tempt_while_ridden": true
       },
       "minecraft:conditional_bandwidth_optimization": {},
       "minecraft:mob_effect": {
         "mob_effect": "fire_resistance",
         "ambient": true,
-        "effect_range": 1.6,
+        "effect_range": 4.0,
         "effect_time": 2,
         "entity_filter": {
           "all_of": [
@@ -615,6 +639,20 @@
         "add": {
           "component_groups": [
             "minecraft:strider_pathing_behaviors"
+          ]
+        }
+      },
+      "32k:park": {
+        "add": {
+          "component_groups": [
+            "32k:parked"
+          ]
+        }
+      },
+      "32k:unpark": {
+        "remove": {
+          "component_groups": [
+            "32k:parked"
           ]
         }
       }

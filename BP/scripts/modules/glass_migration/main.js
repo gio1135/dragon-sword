@@ -1,9 +1,24 @@
 import { world, system, BlockPermutation, BlockTypes, BlockVolume } from '@minecraft/server';
+import { realPlayers } from '../../core/bot.js';
 
+const MAX_SCANNED_CHUNKS = 1000;
+const scannedChunks = new Set();
+const lastPlayerChunk = new Map();
 let filter;
 
-function orphanFilter() {
-  filter ??= { excludeTypes: BlockTypes.getAll().map((type) => type.id) };
+function getMigrationIncludeTypes() {
+  const types = ['minecraft:unknown', 'minecraft:info_update', 'minecraft:info_update2'];
+  for (const type of BlockTypes.getAll()) {
+    const id = type.id;
+    if (id.includes('connected_glass') || id.includes('32k:connected_') || id.includes('kwz:')) {
+      types.push(id);
+    }
+  }
+  return types;
+}
+
+function migrationFilter() {
+  filter ??= { includeTypes: getMigrationIncludeTypes() };
   return filter;
 }
 
@@ -71,13 +86,19 @@ function boxAround(dimension, center, radius) {
   );
 }
 
-function scanAndMigrate(dimension, center, radius = 16) {
+function scanAndMigrate(dimension, center, radius = 8) {
+  try {
+    if (!dimension.isChunkLoaded(center)) return 0;
+  } catch {
+    return 0;
+  }
+
   const volume = boxAround(dimension, center, radius);
   if (!volume) return 0;
 
   let converted = 0;
   try {
-    const list = dimension.getBlocks(volume, orphanFilter(), true);
+    const list = dimension.getBlocks(volume, migrationFilter(), true);
     for (const loc of list.getBlockLocationIterator()) {
       try {
         const block = dimension.getBlock(loc);
@@ -88,16 +109,14 @@ function scanAndMigrate(dimension, center, radius = 16) {
           block.setPermutation(BlockPermutation.resolve(targetId));
           converted++;
         }
-      } catch (e) {}
+      } catch {}
     }
-  } catch (e) {}
+  } catch {}
   return converted;
 }
 
-const lastPlayerChunk = new Map();
-
 system.runInterval(() => {
-  for (const player of world.getAllPlayers()) {
+  for (const player of realPlayers()) {
     if (!player.isValid) continue;
 
     const cx = Math.floor(player.location.x / 16);
@@ -107,7 +126,11 @@ system.runInterval(() => {
     if (lastPlayerChunk.get(player.id) === key) continue;
     lastPlayerChunk.set(player.id, key);
 
-    scanAndMigrate(player.dimension, player.location, 16);
+    if (scannedChunks.has(key)) continue;
+    if (scannedChunks.size >= MAX_SCANNED_CHUNKS) scannedChunks.clear();
+    scannedChunks.add(key);
+
+    scanAndMigrate(player.dimension, player.location, 8);
   }
 }, 100);
 
@@ -132,13 +155,13 @@ world.beforeEvents.playerBreakBlock.subscribe((ev) => {
           currentBlock.setPermutation(BlockPermutation.resolve(targetId));
         }
 
-        const count = scanAndMigrate(dimension, centerLoc, 24);
+        const count = scanAndMigrate(dimension, centerLoc, 16);
         if (player.isValid) {
           const total = count + 1;
           player.onScreenDisplay.setActionBar(`Converted ${total} glass block${total === 1 ? '' : 's'}`);
           player.playSound('random.orb');
         }
-      } catch (e) {}
+      } catch {}
     });
   }
 });

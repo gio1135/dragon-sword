@@ -34,7 +34,11 @@ function handleAdminTool(player, itemStack, cancelCallback, isLookingAtLodestone
 
 world.beforeEvents.itemUse.subscribe((ev) => {
   const player = ev.source;
-  const ray = player.getBlockFromViewDirection({ maxDistance: 8 });
+  const ray = player.getBlockFromViewDirection({
+    maxDistance: 8,
+    includePassableBlocks: false,
+    includeLiquidBlocks: false,
+  });
   const isLookingAtLodestone =
     ray && ray.block && ray.block.typeId === "minecraft:lodestone";
   handleAdminTool(

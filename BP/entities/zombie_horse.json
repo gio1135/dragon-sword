@@ -1,11 +1,18 @@
 {
-  "format_version": "1.26.50",
+  "format_version": "1.26.70",
   "minecraft:entity": {
     "description": {
       "identifier": "minecraft:zombie_horse",
-      "spawn_category": "creature",
+      "spawn_category": "monster",
       "is_spawnable": true,
-      "is_summonable": true
+      "is_summonable": true,
+      "properties": {
+        "minecraft:was_upgraded_to_1_21_130": {
+          "type": "bool",
+          "client_sync": false,
+          "default": false
+        }
+      }
     },
     "component_groups": {
       "minecraft:horse_baby": {
@@ -13,80 +20,65 @@
         "minecraft:scale": {
           "value": 0.5
         },
-        "minecraft:ageable": {
-          "duration": 1200,
-          "feed_items": [
-            {
-              "item": "wheat",
-              "growth": 0.016667
-            },
-            {
-              "item": "sugar",
-              "growth": 0.025
-            },
-            {
-              "item": "hay_block",
-              "growth": 0.15
-            },
-            {
-              "item": "apple",
-              "growth": 0.05
-            },
-            {
-              "item": "carrot",
-              "growth": 0.05
-            },
-            {
-              "item": "golden_carrot",
-              "growth": 0.05
-            },
-            {
-              "item": "golden_apple",
-              "growth": 0.2
-            },
-            {
-              "item": "appleEnchanted",
-              "growth": 0.2
-            }
-          ],
-          "pause_growth_items": [
-            "golden_dandelion"
-          ],
-          "reset_growth_items": [
-            "golden_dandelion"
-          ],
-          "grow_up": {
-            "event": "minecraft:ageable_grow_up",
-            "target": "self"
-          }
+        "minecraft:collision_box": {
+          "width": 1.96,
+          "height": 2.24
         },
         "minecraft:behavior.follow_parent": {
           "priority": 4,
           "speed_multiplier": 1.0
-        },
-        "minecraft:collision_box": {
-          "width": 1.96,
-          "height": 2.24
         }
       },
       "minecraft:horse_adult": {
+        "minecraft:collision_box": {
+          "width": 1.4,
+          "height": 1.6
+        },
         "minecraft:experience_reward": {
-          "on_bred": "Math.Random(1,7)",
           "on_death": "query.last_hit_by_player ? Math.Random(1,3) : 0"
         },
         "minecraft:loot": {
-          "table": "loot_tables/entities/horse.json"
+          "table": "loot_tables/entities/zombie_horse.json"
         },
-        "minecraft:leashable_to": {
-          "unleash_on_removal": false
+        "minecraft:leashable_to": {},
+        "minecraft:equippable": {
+          "slots": [
+            {
+              "slot": 0,
+              "item": "saddle",
+              "accepted_items": [
+                "saddle"
+              ],
+              "on_equip": {
+                "event": "minecraft:horse_saddled"
+              },
+              "on_unequip": {
+                "event": "minecraft:horse_unsaddled"
+              }
+            },
+            {
+              "slot": 1,
+              "item": "horsearmoriron",
+              "accepted_items": [
+                "horsearmorleather",
+                "horsearmoriron",
+                "horsearmorgold",
+                "horsearmordiamond",
+                "minecraft:copper_horse_armor",
+                "minecraft:netherite_horse_armor"
+              ]
+            }
+          ]
         },
         "minecraft:behavior.run_around_like_crazy": {
           "priority": 1,
           "speed_multiplier": 1.2
         },
-        "minecraft:behavior.breed": {
+        "minecraft:behavior.mount_pathing": {
           "priority": 2,
-          "speed_multiplier": 1.0
+          "speed_multiplier": 1.5,
+          "target_dist": 0.0,
+          "track_target": true
         }
       },
       "minecraft:horse_wild": {
@@ -94,16 +86,19 @@
           "seat_count": 1,
           "family_types": [
             "player",
+            "zombie_rider",
             "baby_undead"
           ],
           "interact_text": "action.interact.mount",
-          "seats": {
-            "position": [
-              0.0,
-              1.1,
-              -0.2
-            ]
-          }
+          "seats": [
+            {
+              "position": [
+                0.0,
+                1.1,
+                -0.2
+              ]
+            }
+          ]
         },
         "minecraft:behavior.mount_pathing": {
           "priority": 2,
@@ -118,31 +113,7 @@
           "ride_text": "action.interact.mount",
           "feed_items": [
             {
-              "item": "wheat",
-              "temper_mod": 3
-            },
-            {
-              "item": "sugar",
-              "temper_mod": 3
-            },
-            {
-              "item": "apple",
-              "temper_mod": 3
-            },
-            {
-              "item": "carrot",
-              "temper_mod": 3
-            },
-            {
-              "item": "golden_carrot",
-              "temper_mod": 5
-            },
-            {
-              "item": "golden_apple",
-              "temper_mod": 10
-            },
-            {
-              "item": "appleenchanted",
+              "item": "red_mushroom",
               "temper_mod": 10
             }
           ],
@@ -184,13 +155,17 @@
             "player"
           ],
           "interact_text": "action.interact.ride.horse",
-          "seats": {
-            "position": [
-              0.0,
-              1.1,
-              -0.2
-            ]
-          }
+          "seats": [
+            {
+              "position": [
+                0.0,
+                1.1,
+                -0.2
+              ]
+            }
+          ],
+          "on_rider_enter_event": "32k:unpark",
+          "on_rider_exit_event": "32k:park"
         },
         "minecraft:interact": {
           "interactions": [
@@ -200,7 +175,6 @@
                   "all_of": [
                     {
                       "test": "has_equipment_tag",
-                      "subject": "self",
                       "domain": "inventory",
                       "operator": "not",
                       "value": "minecraft:horse_armor"
@@ -232,13 +206,10 @@
                   "all_of": [
                     {
                       "test": "rider_count",
-                      "subject": "self",
-                      "operator": "equals",
                       "value": 0
                     },
                     {
                       "test": "has_equipment_tag",
-                      "subject": "self",
                       "domain": "inventory",
                       "value": "minecraft:horse_armor"
                     },
@@ -271,7 +242,6 @@
                   "all_of": [
                     {
                       "test": "has_equipment",
-                      "subject": "self",
                       "domain": "inventory",
                       "operator": "not",
                       "value": "saddle"
@@ -300,13 +270,10 @@
                   "all_of": [
                     {
                       "test": "rider_count",
-                      "subject": "self",
-                      "operator": "equals",
                       "value": 0
                     },
                     {
                       "test": "has_equipment",
-                      "subject": "self",
                       "domain": "inventory",
                       "value": "saddle"
                     },
@@ -338,18 +305,6 @@
         "minecraft:inventory": {
           "inventory_size": 2,
           "container_type": "horse"
-        },
-        "minecraft:breedable": {
-          "require_tame": true,
-          "breeds_with": {
-            "minecraft:horse": {},
-            "minecraft:donkey": {}
-          },
-          "breed_items": [
-            "golden_carrot",
-            "golden_apple",
-            "appleEnchanted"
-          ]
         }
       },
       "minecraft:horse_saddled": {
@@ -358,123 +313,113 @@
         "minecraft:can_power_jump": {},
         "minecraft:behavior.player_ride_tamed": {}
       },
-      "minecraft:base_white": {
-        "minecraft:variant": {
-          "value": 0
+      "minecraft:horse_wild_with_rider": {
+        "minecraft:addrider": {
+          "riders": [
+            {
+              "entity_type": "minecraft:zombie",
+              "spawn_event": "minecraft:spawn_as_rider"
+            }
+          ]
+        },
+        "minecraft:environment_sensor": {
+          "triggers": [
+            {
+              "filters": {
+                "test": "rider_count",
+                "subject": "self",
+                "value": 0
+              },
+              "event": "minecraft:hostile_dismounted"
+            }
+          ]
         }
       },
-      "minecraft:base_creamy": {
-        "minecraft:variant": {
-          "value": 1
+      "minecraft:horse_can_be_leashed": {
+        "minecraft:leashable": {
+          "on_unleash": {
+            "event": "minecraft:on_unleashed",
+            "target": "self"
+          },
+          "presets": [
+            {
+              "filter": {
+                "test": "is_family",
+                "subject": "other",
+                "value": "happy_ghast"
+              },
+              "spring_type": "quad_dampened"
+            },
+            {
+              "hard_distance": 10,
+              "max_distance": 14
+            }
+          ]
+        },
+        "minecraft:environment_sensor": {
+          "triggers": [
+            {
+              "filters": {
+                "test": "is_controlling_passenger_family",
+                "subject": "self",
+                "value": "zombie"
+              },
+              "event": "minecraft:hostile_mounted"
+            }
+          ]
         }
       },
-      "minecraft:base_chestnut": {
-        "minecraft:variant": {
-          "value": 2
-        }
-      },
-      "minecraft:base_brown": {
-        "minecraft:variant": {
-          "value": 3
-        }
-      },
-      "minecraft:base_black": {
-        "minecraft:variant": {
-          "value": 4
-        }
-      },
-      "minecraft:base_gray": {
-        "minecraft:variant": {
-          "value": 5
-        }
-      },
-      "minecraft:base_darkbrown": {
-        "minecraft:variant": {
-          "value": 6
-        }
-      },
-      "minecraft:markings_none": {
-        "minecraft:mark_variant": {
-          "value": 0
-        }
-      },
-      "minecraft:markings_white_details": {
-        "minecraft:mark_variant": {
-          "value": 1
-        }
-      },
-      "minecraft:markings_white_fields": {
-        "minecraft:mark_variant": {
-          "value": 2
-        }
-      },
-      "minecraft:markings_white_dots": {
-        "minecraft:mark_variant": {
-          "value": 3
-        }
-      },
-      "minecraft:markings_black_dots": {
-        "minecraft:mark_variant": {
-          "value": 4
+      "32k:parked": {
+        "minecraft:behavior.timer_flag_1": {
+          "priority": 6,
+          "control_flags": [
+            "move"
+          ],
+          "duration_range": {
+            "min": 300.0,
+            "max": 300.0
+          }
+        },
+        "minecraft:timer": {
+          "looping": false,
+          "time": {
+            "min": 300.0,
+            "max": 300.0
+          },
+          "time_down_event": {
+            "event": "32k:unpark",
+            "target": "self"
+          }
         }
       }
     },
     "components": {
       "minecraft:is_hidden_when_invisible": {},
-      "minecraft:ambient_sound_interval": {
-        "event_name": "ambient",
-        "event_names": [
-          {
-            "condition": "query.is_baby",
-            "event_name": "ambient.baby"
-          }
-        ],
-        "range": 16.0,
-        "value": 12.0
-      },
-      "minecraft:equippable": {
-        "slots": [
-          {
-            "slot": 0,
-            "item": "saddle",
-            "accepted_items": [
-              "saddle"
-            ],
-            "on_equip": {
-              "event": "minecraft:horse_saddled"
-            },
-            "on_unequip": {
-              "event": "minecraft:horse_unsaddled"
-            }
-          },
-          {
-            "slot": 1,
-            "item": "horsearmoriron",
-            "accepted_items": [
-              "horsearmorleather",
-              "horsearmoriron",
-              "horsearmorgold",
-              "horsearmordiamond",
-              "minecraft:copper_horse_armor",
-              "minecraft:netherite_horse_armor"
-            ]
-          }
-        ]
-      },
+      "minecraft:ambient_sound_interval": {},
       "minecraft:type_family": {
         "family": [
-          "horse",
+          "zombiehorse",
+          "undead",
           "mob"
         ]
       },
-      "minecraft:collision_box": {
-        "width": 1.4,
-        "height": 1.6
-      },
       "minecraft:breathable": {
         "total_supply": 15,
-        "suffocate_time": 0
+        "suffocate_time": 0,
+        "breathes_water": true
       },
+      "minecraft:healable": {
+        "items": [
+          {
+            "item": "red_mushroom",
+            "heal_amount": 3
+          }
+        ]
+      },
+      "minecraft:burns_in_daylight": {
+        "protection_slot": "slot.armor.body"
+      },
+      "minecraft:freezing_immune": {},
       "minecraft:health": {
         "value": 25,
         "max": 25
@@ -483,111 +428,39 @@
         "damage_conditions": [
           {
             "filters": {
-              "test": "in_lava",
-              "subject": "self"
+              "test": "in_lava"
             },
             "cause": "lava",
             "damage_per_tick": 4
           }
         ]
       },
-      "minecraft:movement": {
-        "value": {
-          "range_min": 0.12,
-          "range_max": 0.25
-        }
+      "minecraft:mob_effect_immunity": {
+        "mob_effects": [
+          "freezing"
+        ]
       },
       "minecraft:navigation.walk": {
         "can_path_over_water": true,
         "avoid_water": true,
-        "avoid_damage_blocks": true,
-        "using_door_annotation": true
+        "avoid_damage_blocks": true
+      },
+      "minecraft:movement": {
+        "value": 0.225
       },
       "minecraft:movement.basic": {},
       "minecraft:jump.static": {},
       "minecraft:nameable": {},
       "minecraft:offspring": {
-        "inherit_tamed": false,
-        "parent_centric_attribute_blending": [
-          "minecraft:health",
-          "minecraft:movement",
-          "minecraft:horse.jump_strength"
-        ],
         "offspring_pairs": {
-          "minecraft:horse": "minecraft:horse",
-          "minecraft:donkey": "minecraft:mule"
-        },
-        "mutation_factor": {
-          "extra_variant": 0.2,
-          "variant": 0.111
-        },
-        "mutation_strategy": "random",
-        "random_variant_mutation_interval": [
-          0,
-          7
-        ],
-        "random_extra_variant_mutation_interval": [
-          0,
-          5
-        ]
+          "minecraft:zombie_horse": "minecraft:zombie_horse"
+        }
       },
       "minecraft:spawn_egg_interaction": {},
       "minecraft:horse.jump_strength": {
-        "value": {
-          "range_min": 0.6,
-          "range_max": 0.95
-        }
-      },
-      "minecraft:leashable": {
-        "presets": [
-          {
-            "filter": {
-              "test": "is_family",
-              "subject": "other",
-              "value": "happy_ghast"
-            },
-            "spring_type": "quad_dampened"
-          }
-        ],
-        "unleash_on_removal": false
+        "value": 0.7
       },
       "minecraft:balloonable": {},
-      "minecraft:healable": {
-        "items": [
-          {
-            "item": "wheat",
-            "heal_amount": 2
-          },
-          {
-            "item": "sugar",
-            "heal_amount": 1
-          },
-          {
-            "item": "hay_block",
-            "heal_amount": 20
-          },
-          {
-            "item": "apple",
-            "heal_amount": 3
-          },
-          {
-            "item": "carrot",
-            "heal_amount": 3
-          },
-          {
-            "item": "golden_carrot",
-            "heal_amount": 4
-          },
-          {
-            "item": "golden_apple",
-            "heal_amount": 10
-          },
-          {
-            "item": "appleEnchanted",
-            "heal_amount": 10
-          }
-        ]
-      },
       "minecraft:despawn": {
         "despawn_from_distance": {}
       },
@@ -608,30 +481,28 @@
           "minecraft:flowing_lava"
         ]
       },
-      "minecraft:behavior.panic": {
-        "priority": 3,
-        "speed_multiplier": 1.2
-      },
       "minecraft:behavior.tempt": {
-        "priority": 5,
+        "priority": 3,
         "speed_multiplier": 1.2,
         "items": [
-          "golden_apple",
-          "appleEnchanted",
-          "golden_carrot"
+          "red_mushroom"
         ]
       },
       "minecraft:behavior.random_stroll": {
-        "priority": 6,
+        "priority": 7,
         "speed_multiplier": 0.7
       },
       "minecraft:behavior.look_at_player": {
-        "priority": 7,
+        "priority": 8,
         "look_distance": 6.0,
-        "probability": 0.02
+        "probability": 0.02,
+        "look_time": {
+          "min": 2.0,
+          "max": 4.0
+        }
       },
       "minecraft:behavior.random_look_around": {
-        "priority": 8
+        "priority": 9
       },
       "minecraft:physics": {},
       "minecraft:pushable_by_entity": {
@@ -664,144 +535,49 @@
       },
       "minecraft:pushable_by_block": {},
       "minecraft:conditional_bandwidth_optimization": {},
-      "minecraft:damage_sensor": {
+      "minecraft:environment_sensor": {
         "triggers": [
           {
-            "cause": "fall",
-            "deals_damage": "no"
+            "filters": {
+              "test": "bool_property",
+              "operator": "!=",
+              "domain": "minecraft:was_upgraded_to_1_21_130"
+            },
+            "event": "minecraft:upgrade_to_1_21_130"
           }
         ]
       }
     },
     "events": {
       "minecraft:entity_spawned": {
-        "sequence": [
+        "randomize": [
           {
-            "randomize": [
-              {
-                "weight": 36,
-                "add": {
-                  "component_groups": [
-                    "minecraft:horse_adult",
-                    "minecraft:horse_wild"
-                  ]
-                }
-              },
-              {
-                "weight": 9,
-                "add": {
-                  "component_groups": [
-                    "minecraft:horse_baby"
-                  ]
-                }
-              }
-            ]
+            "weight": 36,
+            "trigger": "minecraft:spawn_adult"
           },
           {
-            "randomize": [
-              {
-                "weight": 1,
-                "add": {
-                  "component_groups": [
-                    "minecraft:base_white"
-                  ]
-                }
-              },
-              {
-                "weight": 1,
-                "add": {
-                  "component_groups": [
-                    "minecraft:base_creamy"
-                  ]
-                }
-              },
-              {
-                "weight": 1,
-                "add": {
-                  "component_groups": [
-                    "minecraft:base_chestnut"
-                  ]
-                }
-              },
-              {
-                "weight": 1,
-                "add": {
-                  "component_groups": [
-                    "minecraft:base_brown"
-                  ]
-                }
-              },
-              {
-                "weight": 1,
-                "add": {
-                  "component_groups": [
-                    "minecraft:base_black"
-                  ]
-                }
-              },
-              {
-                "weight": 1,
-                "add": {
-                  "component_groups": [
-                    "minecraft:base_gray"
-                  ]
-                }
-              },
-              {
-                "weight": 1,
-                "add": {
-                  "component_groups": [
-                    "minecraft:base_darkbrown"
-                  ]
-                }
-              }
-            ]
-          },
-          {
-            "randomize": [
-              {
-                "weight": 1,
-                "add": {
-                  "component_groups": [
-                    "minecraft:markings_none"
-                  ]
-                }
-              },
-              {
-                "weight": 1,
-                "add": {
-                  "component_groups": [
-                    "minecraft:markings_white_details"
-                  ]
-                }
-              },
-              {
-                "weight": 1,
-                "add": {
-                  "component_groups": [
-                    "minecraft:markings_white_fields"
-                  ]
-                }
-              },
-              {
-                "weight": 1,
-                "add": {
-                  "component_groups": [
-                    "minecraft:markings_white_dots"
-                  ]
-                }
-              },
-              {
-                "weight": 1,
-                "add": {
-                  "component_groups": [
-                    "minecraft:markings_black_dots"
-                  ]
-                }
-              }
-            ]
+            "weight": 9,
+            "trigger": "minecraft:entity_born"
           }
         ]
+      },
+      "minecraft:spawn_adult": {
+        "add": {
+          "component_groups": [
+            "minecraft:horse_adult",
+            "minecraft:horse_wild",
+            "minecraft:horse_can_be_leashed"
+          ]
+        }
+      },
+      "minecraft:spawn_tame_adult": {
+        "add": {
+          "component_groups": [
+            "minecraft:horse_adult",
+            "minecraft:horse_tamed",
+            "minecraft:horse_can_be_leashed"
+          ]
+        }
       },
       "minecraft:entity_born": {
         "add": {
@@ -810,19 +586,18 @@
           ]
         }
       },
-      "minecraft:spawn_adult": {
+      "minecraft:spawn_adult_with_rider": {
         "add": {
           "component_groups": [
             "minecraft:horse_adult",
-            "minecraft:horse_wild"
+            "minecraft:horse_wild",
+            "minecraft:horse_wild_with_rider"
           ]
-        }
-      },
-      "minecraft:spawn_tame_adult": {
-        "add": {
+        },
+        "remove": {
           "component_groups": [
-            "minecraft:horse_adult",
-            "minecraft:horse_tamed"
+            "minecraft:horse_baby",
+            "minecraft:horse_can_be_leashed"
           ]
         }
       },
@@ -835,19 +610,6 @@
         "add": {
           "component_groups": [
             "minecraft:horse_tamed"
-          ]
-        }
-      },
-      "minecraft:ageable_grow_up": {
-        "remove": {
-          "component_groups": [
-            "minecraft:horse_baby"
-          ]
-        },
-        "add": {
-          "component_groups": [
-            "minecraft:horse_adult",
-            "minecraft:horse_wild"
           ]
         }
       },
@@ -868,52 +630,86 @@
           ]
         }
       },
-      "minecraft:make_white": {
+      "minecraft:hostile_dismounted": {
         "add": {
           "component_groups": [
-            "minecraft:base_white"
+            "minecraft:horse_can_be_leashed"
+          ]
+        },
+        "remove": {
+          "component_groups": [
+            "minecraft:horse_wild_with_rider"
           ]
         }
       },
-      "minecraft:make_creamy": {
+      "minecraft:hostile_mounted": {
         "add": {
           "component_groups": [
-            "minecraft:base_creamy"
+            "minecraft:horse_wild_with_rider"
+          ]
+        },
+        "remove": {
+          "component_groups": [
+            "minecraft:horse_can_be_leashed"
           ]
         }
       },
-      "minecraft:make_chestnut": {
+      "minecraft:upgrade_to_1_21_130": {
+        "sequence": [
+          {
+            "filters": {
+              "all_of": [
+                {
+                  "test": "has_component",
+                  "operator": "!=",
+                  "value": "minecraft:rideable"
+                },
+                {
+                  "test": "is_baby",
+                  "value": false
+                }
+              ]
+            },
+            "add": {
+              "component_groups": [
+                "minecraft:horse_tamed"
+              ]
+            }
+          },
+          {
+            "filters": {
+              "all_of": [
+                {
+                  "test": "has_component",
+                  "operator": "!=",
+                  "value": "minecraft:leashable"
+                }
+              ]
+            },
+            "add": {
+              "component_groups": [
+                "minecraft:horse_can_be_leashed"
+              ]
+            }
+          },
+          {
+            "set_property": {
+              "minecraft:was_upgraded_to_1_21_130": true
+            }
+          }
+        ]
+      },
+      "32k:park": {
         "add": {
           "component_groups": [
-            "minecraft:base_chestnut"
+            "32k:parked"
           ]
         }
       },
-      "minecraft:make_brown": {
-        "add": {
+      "32k:unpark": {
+        "remove": {
           "component_groups": [
-            "minecraft:base_brown"
-          ]
-        }
-      },
-      "minecraft:make_black": {
-        "add": {
-          "component_groups": [
-            "minecraft:base_black"
-          ]
-        }
-      },
-      "minecraft:make_gray": {
-        "add": {
-          "component_groups": [
-            "minecraft:base_gray"
-          ]
-        }
-      },
-      "minecraft:make_darkbrown": {
-        "add": {
-          "component_groups": [
-            "minecraft:base_darkbrown"
+            "32k:parked"
           ]
         }
       }

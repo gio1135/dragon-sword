@@ -1,8 +1,10 @@
-import { world, system } from '@minecraft/server';
+import { world, system, BlockVolume } from '@minecraft/server';
 import { DS } from '../../core/ds.js';
 import { Utils } from '../../core/utils.js';
 import { Lang } from '../../lang/Lang.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
+import { isBot, realPlayers } from '../../core/bot.js';
+import { netherEvent, nearEventPortal, setNetherEvent } from '../../core/gauntlet.js';
 
 const SETTINGS = {
   LOCK_NETHER: '32k:lock_nether',
@@ -23,6 +25,14 @@ function isLocked(propertyId) {
 world.afterEvents.playerDimensionChange.subscribe((event) => {
   if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.DIMENSION_LOCK)) return;
   const { player, toDimension, fromDimension, fromLocation } = event;
+  if (isBot(player)) return;
+
+  if (toDimension.id === DIMENSIONS.NETHER && netherEvent()) {
+    system.runTimeout(() => {
+      if (player.isValid && player.dimension.id === DIMENSIONS.NETHER && isLocked(SETTINGS.LOCK_NETHER)) kickPlayer(player);
+    }, 40);
+    return;
+  }
 
   let locked = false;
   let msgKey = '';
@@ -110,28 +120,31 @@ system.runInterval(() => {
 
   if (!netherLocked && !endLocked) return;
 
-  for (const player of world.getAllPlayers()) {
+  const includeTypes = [];
+  if (netherLocked) includeTypes.push('minecraft:portal');
+  if (endLocked) includeTypes.push('minecraft:end_portal');
+
+  for (const player of realPlayers()) {
     const dim = player.dimension;
-    const { x: px, y: py, z: pz } = player.location;
-    const rad = 4;
+    const { min, max } = dim.heightRange;
+    const px = Math.floor(player.location.x);
+    const py = Math.floor(player.location.y);
+    const pz = Math.floor(player.location.z);
+    const bottom = Math.max(min, py - 2);
+    const top = Math.min(max - 1, py + 4);
+    if (bottom > top) continue;
 
-    for (let x = -rad; x <= rad; x++) {
-      for (let y = -2; y <= 4; y++) {
-        for (let z = -rad; z <= rad; z++) {
-          try {
-            const block = dim.getBlock({ x: px + x, y: py + y, z: pz + z });
-            if (!block) continue;
-
-            if (netherLocked && block.typeId === 'minecraft:portal') {
-              block.setType('minecraft:air');
-            }
-            if (endLocked && block.typeId === 'minecraft:end_portal') {
-              block.setType('minecraft:air');
-            }
-          } catch (e) {}
+    try {
+      const volume = new BlockVolume({ x: px - 4, y: bottom, z: pz - 4 }, { x: px + 4, y: top, z: pz + 4 });
+      const blocks = dim.getBlocks(volume, { includeTypes }, true);
+      for (const loc of blocks.getBlockLocationIterator()) {
+        const block = dim.getBlock(loc);
+        if (block?.typeId === 'minecraft:portal' && nearEventPortal(dim.id, loc)) continue;
+        if (block) {
+          block.setType('minecraft:air');
         }
       }
-    }
+    } catch (e) {}
   }
 }, 30);
 
@@ -145,7 +158,8 @@ world.beforeEvents.playerInteractWithBlock.subscribe((event) => {
       itemStack.typeId === 'minecraft:flint_and_steel' ||
       itemStack.typeId === 'minecraft:fire_charge'
     ) {
-      if (isLocked(SETTINGS.LOCK_NETHER)) {
+      const opensEvent = player.commandPermissionLevel >= 1 && nearEventPortal(block.dimension.id, block.location);
+      if (isLocked(SETTINGS.LOCK_NETHER) && !opensEvent) {
         event.cancel = true;
         system.run(() =>
           player.sendMessage(Lang.translate('chat.locked:nether')),
@@ -171,6 +185,7 @@ export const DimensionLock = {
     const oldVal = isLocked(SETTINGS.LOCK_NETHER);
     const newVal = !oldVal;
     world.setDynamicProperty(SETTINGS.LOCK_NETHER, newVal);
+    setNetherEvent(undefined);
 
     if (newVal) kickPlayers(DIMENSIONS.NETHER);
     return newVal;
@@ -186,6 +201,20 @@ export const DimensionLock = {
   isNetherLocked: () => isLocked(SETTINGS.LOCK_NETHER),
   isEndLocked: () => isLocked(SETTINGS.LOCK_END),
 };
+
+system.afterEvents.scriptEventReceive.subscribe(
+  ({ id, message }) => {
+    if (id !== '32k:nether_mode') return;
+    try {
+      const { mode, ...portal } = JSON.parse(message);
+      setNetherEvent(mode === 'event' ? portal : undefined);
+      world.setDynamicProperty(SETTINGS.LOCK_NETHER, mode !== 'open');
+    } catch (e) {
+      DS.log(`Nether mode error: ${e}`);
+    }
+  },
+  { namespaces: ['32k'] },
+);
 
 function kickPlayer(player) {
   const overworld = world.getDimension(DIMENSIONS.OVERWORLD);
@@ -209,7 +238,7 @@ function kickPlayer(player) {
 }
 
 function kickPlayers(dimId) {
-  for (const p of world.getAllPlayers()) {
+  for (const p of realPlayers()) {
     if (p.dimension.id === dimId) {
       kickPlayer(p);
     }
@@ -219,6 +248,7 @@ function kickPlayers(dimId) {
 world.afterEvents.playerSpawn.subscribe((ev) => {
   if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.DIMENSION_LOCK)) return;
   const { player } = ev;
+  if (isBot(player)) return;
   const dimId = player.dimension.id;
 
   if (dimId === DIMENSIONS.NETHER && isLocked(SETTINGS.LOCK_NETHER)) {

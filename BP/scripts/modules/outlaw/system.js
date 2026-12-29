@@ -1,7 +1,9 @@
 import { world, system, Player, EntityDamageCause } from '@minecraft/server';
 import { ClaimManager } from '../land_claims/manager.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
+import { inGauntlet } from '../../core/gauntlet.js';
 import { DS } from '../../core/ds.js';
+import { isBot, realPlayers } from '../../core/bot.js';
 
 export function initOutlawSystem() {
   DS.events.on('32k:op_player_manage_ui', (payload) => {
@@ -11,10 +13,8 @@ export function initOutlawSystem() {
     const player = payload.player;
 
     if (targetData.outlawStatus && targetData.outlawStatus.stage > 0) {
-      payload.body += `\n§cOutlaw: §f${targetData.outlawStatus.stage} stars (${targetData.outlawStatus.timeRemaining}m)`;
-
       payload.buttons.push({
-        text: 'Remove 1 Star',
+        text: `Remove 1 of ${targetData.outlawStatus.stage} outlaw stars`,
         action: (uiCtx) => {
           targetData.outlawStatus.stage--;
           if (targetData.outlawStatus.stage <= 0) {
@@ -25,7 +25,7 @@ export function initOutlawSystem() {
           }
           ClaimManager.save();
 
-          const victim = world.getAllPlayers().find(p => p.id === targetData.id);
+          const victim = realPlayers().find(p => p.id === targetData.id);
           if (victim) {
             const stars = targetData.outlawStatus.stage;
             if (stars > 0) {
@@ -47,6 +47,7 @@ export function initOutlawSystem() {
   });
   world.afterEvents.entityDie.subscribe(function (data) {
     if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.OUTLAW)) return;
+    if (inGauntlet(data.deadEntity)) return;
 
     if (
       data.damageSource.damagingEntity instanceof Player &&
@@ -150,7 +151,7 @@ export function initOutlawSystem() {
     const timeOfDay = world.getTimeOfDay();
     const isNight = timeOfDay > 13000 && timeOfDay < 23000;
 
-    for (const player of world.getAllPlayers()) {
+    for (const player of realPlayers()) {
       const playerData = ClaimManager.getOrCreatePlayer(player);
       if (!playerData) continue;
 
@@ -224,7 +225,7 @@ export function initOutlawSystem() {
   }, 1200);
 
   system.runInterval(() => {
-    const players = world.getAllPlayers();
+    const players = realPlayers();
     for (const player of players) {
       const pData = ClaimManager.getOrCreatePlayer(player);
       if (!pData || !pData.outlawStatus || pData.outlawStatus.stage < 5)
@@ -249,7 +250,7 @@ export function initOutlawSystem() {
   }, 100);
 
   world.afterEvents.playerSpawn.subscribe(function (event) {
-    if (!event.initialSpawn) return;
+    if (!event.initialSpawn || isBot(event.player)) return;
     const player = event.player;
     const pData = ClaimManager.getOrCreatePlayer(player);
     if (pData && pData.outlawStatus && pData.outlawStatus.stage > 0) {

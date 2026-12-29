@@ -1,5 +1,5 @@
 {
-  "format_version": "1.26.30",
+  "format_version": "1.26.70",
   "minecraft:entity": {
     "description": {
       "identifier": "minecraft:skeleton_horse",
@@ -45,13 +45,17 @@
             "zombie"
           ],
           "interact_text": "action.interact.ride.horse",
-          "seats": {
-            "position": [
-              0.0,
-              1.1,
-              -0.2
-            ]
-          }
+          "seats": [
+            {
+              "position": [
+                0.0,
+                1.1,
+                -0.2
+              ]
+            }
+          ],
+          "on_rider_enter_event": "32k:unpark",
+          "on_rider_exit_event": "32k:park"
         }
       },
       "minecraft:skeleton_trap": {
@@ -74,6 +78,29 @@
             "deals_damage": "no"
           }
         }
+      },
+      "32k:parked": {
+        "minecraft:behavior.timer_flag_1": {
+          "priority": 6,
+          "control_flags": [
+            "move"
+          ],
+          "duration_range": {
+            "min": 300.0,
+            "max": 300.0
+          }
+        },
+        "minecraft:timer": {
+          "looping": false,
+          "time": {
+            "min": 300.0,
+            "max": 300.0
+          },
+          "time_down_event": {
+            "event": "32k:unpark",
+            "target": "self"
+          }
+        }
       }
     },
     "components": {
@@ -91,6 +118,7 @@
         "suffocate_time": 0,
         "breathes_water": true
       },
+      "minecraft:freezing_immune": {},
       "minecraft:health": {
         "value": 15,
         "max": 15
@@ -109,8 +137,13 @@
           }
         ]
       },
+      "minecraft:mob_effect_immunity": {
+        "mob_effects": [
+          "freezing"
+        ]
+      },
       "minecraft:movement": {
-        "value": 0.28
+        "value": 0.225
       },
       "minecraft:underwater_movement": {
         "value": 0.12
@@ -130,7 +163,7 @@
       },
       "minecraft:spawn_egg_interaction": {},
       "minecraft:horse.jump_strength": {
-        "value": 0.75
+        "value": 0.7
       },
       "minecraft:leashable": {
         "presets": [
@@ -152,13 +185,17 @@
           "zombie"
         ],
         "interact_text": "action.interact.ride.horse",
-        "seats": {
-          "position": [
-            0.0,
-            1.2,
-            -0.2
-          ]
-        }
+        "seats": [
+          {
+            "position": [
+              0.0,
+              1.2,
+              -0.2
+            ]
+          }
+        ],
+        "on_rider_enter_event": "32k:unpark",
+        "on_rider_exit_event": "32k:park"
       },
       "minecraft:despawn": {
         "despawn_from_distance": {}
@@ -174,16 +211,16 @@
       "minecraft:can_power_jump": {},
       "minecraft:balloonable": {},
       "minecraft:behavior.random_stroll": {
-        "priority": 6,
+        "priority": 7,
         "speed_multiplier": 0.7
       },
       "minecraft:behavior.look_at_player": {
-        "priority": 7,
+        "priority": 8,
         "look_distance": 6.0,
         "probability": 0.02
       },
       "minecraft:behavior.random_look_around": {
-        "priority": 8
+        "priority": 9
       },
       "minecraft:is_tamed": {},
       "minecraft:physics": {},
@@ -221,7 +258,7 @@
       "minecraft:mob_effect": {
         "mob_effect": "breath_of_the_nautilus",
         "ambient": true,
-        "effect_range": 1.6,
+        "effect_range": 4.0,
         "effect_time": 2,
         "entity_filter": {
           "all_of": [
@@ -289,6 +326,20 @@
           "component_groups": [
             "minecraft:skeleton_horse_adult",
             "minecraft:lightning_immune"
+          ]
+        }
+      },
+      "32k:park": {
+        "add": {
+          "component_groups": [
+            "32k:parked"
+          ]
+        }
+      },
+      "32k:unpark": {
+        "remove": {
+          "component_groups": [
+            "32k:parked"
           ]
         }
       }

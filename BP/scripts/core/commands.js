@@ -6,10 +6,9 @@ import {
   CustomCommandParamType
 } from '@minecraft/server';
 import { ClaimUI } from '../modules/land_claims/ui.js';
-import { handleShovelInteraction } from '../modules/land_claims/main.js';
-import { showStatsMenu } from '../modules/stats/ui/StatsMenu.js';
+import { handleStuck } from '../modules/land_claims/stuck.js';
+import { getSession, markCorner, startClaim } from '../modules/land_claims/claiming.js';
 import { highlightManager } from '../modules/vein_mining/highlight.js';
-import { DS } from './ds.js';
 
 system.beforeEvents.startup.subscribe(({ customCommandRegistry }) => {
   const registerPlayerCommand = (name, description, callback, optionalParams = []) => {
@@ -41,12 +40,7 @@ system.beforeEvents.startup.subscribe(({ customCommandRegistry }) => {
 
   const handleClaim = (player, action) => {
     if (action === 'corner' || action === '1' || action === '2' || action === 'set') {
-      const loc = {
-        x: Math.floor(player.location.x),
-        y: Math.floor(player.location.y),
-        z: Math.floor(player.location.z)
-      };
-      handleShovelInteraction(player, loc);
+      if (getSession(player) || startClaim(player)) markCorner(player);
       return;
     }
     ClaimUI.openMainMenu(player);
@@ -62,69 +56,6 @@ system.beforeEvents.startup.subscribe(({ customCommandRegistry }) => {
   registerPlayerCommand('32k:claim', 'Open the land claims menu or set a claim corner', handleClaim, claimOptional);
   registerPlayerCommand('32k:claims', 'Open the land claims menu or set a claim corner', handleClaim, claimOptional);
   registerPlayerCommand('32k:c', 'Open the land claims menu or set a claim corner', handleClaim, claimOptional);
-
-  const handleStats = (player) => {
-    showStatsMenu(player);
-  };
-
-  registerPlayerCommand('32k:stats', 'Open the player statistics menu', handleStats);
-  registerPlayerCommand('32k:st', 'Open the player statistics menu', handleStats);
-
-  const handleAdmin = (player) => {
-    if (player.commandPermissionLevel < 1) {
-      player.sendMessage('§cYou do not have permission to access the admin menu');
-      return;
-    }
-    DS.events.emit('32k:admin_open', { player });
-  };
-
-  customCommandRegistry.registerCommand(
-    {
-      name: '32k:admin',
-      description: 'Open the admin menu',
-      permissionLevel: CommandPermissionLevel.GameDirectors,
-      cheatsRequired: false
-    },
-    (origin) => {
-      const source = origin.initiator ?? origin.sourceEntity;
-      if (!(source instanceof Player)) {
-        return {
-          status: CustomCommandStatus.Failure,
-          message: 'This command can only be executed by players'
-        };
-      }
-      system.run(() => {
-        handleAdmin(source);
-      });
-      return {
-        status: CustomCommandStatus.Success
-      };
-    }
-  );
-
-  customCommandRegistry.registerCommand(
-    {
-      name: '32k:a',
-      description: 'Open the admin menu',
-      permissionLevel: CommandPermissionLevel.GameDirectors,
-      cheatsRequired: false
-    },
-    (origin) => {
-      const source = origin.initiator ?? origin.sourceEntity;
-      if (!(source instanceof Player)) {
-        return {
-          status: CustomCommandStatus.Failure,
-          message: 'This command can only be executed by players'
-        };
-      }
-      system.run(() => {
-        handleAdmin(source);
-      });
-      return {
-        status: CustomCommandStatus.Success
-      };
-    }
-  );
 
   const handleVein = (player, action) => {
     const act = action?.toLowerCase?.();
@@ -158,4 +89,6 @@ system.beforeEvents.startup.subscribe(({ customCommandRegistry }) => {
   registerPlayerCommand('32k:veinminer', 'Toggle vein mining on or off', handleVein, veinOptional);
   registerPlayerCommand('32k:vm', 'Toggle vein mining on or off', handleVein, veinOptional);
   registerPlayerCommand('32k:v', 'Toggle vein mining on or off', handleVein, veinOptional);
+
+  registerPlayerCommand('32k:stuck', 'Teleport out of a claim', handleStuck);
 });

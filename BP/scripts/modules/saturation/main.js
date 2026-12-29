@@ -19,6 +19,7 @@ async function setNaturalRegen(value) {
 }
 
 import { FeatureFlags } from '../../core/feature_flags.js';
+import { realPlayers } from '../../core/bot.js';
 
 system.runInterval(() => {
   if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.SATURATION)) {
@@ -30,7 +31,7 @@ system.runInterval(() => {
     setNaturalRegen(false);
   }
 
-  for (const player of world.getAllPlayers()) {
+  for (const player of realPlayers()) {
     if (!player.isValid) continue;
     processPlayer(player);
   }

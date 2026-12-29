@@ -1,11 +1,12 @@
-import { world, EquipmentSlot } from "@minecraft/server";
+import { world, system, EquipmentSlot } from "@minecraft/server";
 import {
   GetBlockCategory,
   IsActivated,
   IsBlockAllowed,
 } from "./requirements.js";
 import { GetPattern } from "./modes.js";
-import { GetLocId, IdToPos, DisplayActionBar, CONNECTION_OFFSETS } from "./utils.js";
+import { GetLocId, IdToPos, DisplayActionBar, CONNECTION_OFFSETS, GetPlayerFeetPos } from "./utils.js";
+import { MagnetItems } from "./mining_logic.js";
 import {
   OUTLINE_STYLES,
   LIQUIDS,
@@ -17,8 +18,24 @@ import {
   ValidateMining,
   RunChainBreak2,
 } from "./break_handler.js";
+import { realPlayers } from "../../core/bot.js";
 
 const BREAK_QUEUE = new Map();
+const VEIN_LIMIT = 256;
+
+function oreFamily(typeId) {
+  if (!typeId?.includes("_ore")) return typeId;
+  const base = typeId
+    .replace("minecraft:", "")
+    .replace(/^lit_/, "")
+    .replace(/^deepslate_/, "")
+    .replace(/^lit_deepslate_/, "");
+  return `ore:${base}`;
+}
+
+function oreTypesMatch(a, b) {
+  return oreFamily(a) === oreFamily(b);
+}
 
 class HighlightManager {
   createSession(player, blockType, location, face, direction, extras = {}) {
@@ -47,6 +64,10 @@ class HighlightManager {
       startSlot: player.selectedSlotIndex,
       switchTimer: 0,
       isStopped: false,
+      isOre: GetBlockCategory(blockType) === "ores",
+      limitReached: false,
+      limitEntity: null,
+      limitBlinkTick: 0,
       ...extras,
     };
 
@@ -67,7 +88,7 @@ class HighlightManager {
     session.lightsMap.delete(locId);
     session.blockSet.delete(locId);
     if (session.blockSet.size === 0) {
-      const player = world.getAllPlayers().find((p) => p.id === playerId);
+      const player = realPlayers().find((p) => p.id === playerId);
       if (player) player.onScreenDisplay.setActionBar("");
     }
   }
@@ -136,12 +157,19 @@ class HighlightManager {
       }
 
       if (session && session.blockSet.has(breakData.locId)) {
+        const dropPos = GetPlayerFeetPos(player, breakData.pos);
+        MagnetItems(player.dimension, breakData.pos, dropPos);
+        system.runTimeout(() => {
+          if (player.isValid) {
+            MagnetItems(player.dimension, breakData.pos, GetPlayerFeetPos(player, dropPos));
+          }
+        }, 2);
         const blockList = Array.from(session.blockSet);
         RunChainBreak2(
           player,
           blockList,
           breakData.typeId,
-          breakData.pos,
+          dropPos,
           blockList.length,
         );
         continue;
@@ -161,12 +189,19 @@ class HighlightManager {
         });
 
         const newSession = this.sessions.get(player.id);
+        const dropPos = GetPlayerFeetPos(player, breakData.pos);
+        MagnetItems(player.dimension, breakData.pos, dropPos);
+        system.runTimeout(() => {
+          if (player.isValid) {
+            MagnetItems(player.dimension, breakData.pos, GetPlayerFeetPos(player, dropPos));
+          }
+        }, 2);
         const blockList = Array.from(newSession.blockSet);
         RunChainBreak2(
           player,
           blockList,
           breakData.typeId,
-          breakData.pos,
+          dropPos,
           blockList.length,
         );
       }
@@ -390,6 +425,7 @@ class HighlightManager {
       session = null;
     }
     if (session?.isMining) return;
+    if (session) this.blinkLimitOutline(player, session);
 
     if (!IsActivated(player)) {
       this.clearHighlights(player);
@@ -406,7 +442,7 @@ class HighlightManager {
         const pos = IdToPos(locId);
         try {
           const b = player.dimension.getBlock(pos);
-          if (!b || b.typeId !== session.blockType) {
+          if (!b || (session.isOre ? !oreTypesMatch(b.typeId, session.blockType) : b.typeId !== session.blockType)) {
             this.removeBlockHighlight(player.id, locId);
             changed = true;
           }
@@ -428,7 +464,10 @@ class HighlightManager {
     }
 
     if (session && !session.isMining) {
-      if (!currentBlock || currentBlock.typeId === "minecraft:air" || !session.blockSet.has(currentLocId)) {
+      const stillInSession = session.isOre
+        ? currentBlock && oreTypesMatch(currentBlock.typeId, session.blockType)
+        : currentBlock && currentBlock.typeId === session.blockType;
+      if (!currentBlock || currentBlock.typeId === "minecraft:air" || !stillInSession) {
         session.switchTimer = (session.switchTimer || 0) + 1;
         if (session.switchTimer >= 3) {
           this.clearHighlights(player);
@@ -595,8 +634,8 @@ class HighlightManager {
   }
 
   expandSearch(player, session, mode, maxBlocks, maxRadius = -1) {
-    const limit = maxBlocks || 256;
-    const radiusLimit = maxRadius > 0 ? maxRadius : 24;
+    const limit = maxBlocks || VEIN_LIMIT;
+    const radiusLimit = -1;
     const lowerMode = mode.toLowerCase();
     const dimId = player.dimension.id;
 
@@ -646,7 +685,7 @@ class HighlightManager {
                 const dim = player.dimension;
                 const nb = this.getBlockCached(session, dim, worldPos);
 
-                if (nb && nb.typeId === session.blockType) {
+                if (nb && (session.isOre ? oreTypesMatch(nb.typeId, session.blockType) : nb.typeId === session.blockType)) {
                   session.blockSet.add(GetLocId(worldPos));
                   localQueue.push(relPos);
                 }
@@ -667,8 +706,6 @@ class HighlightManager {
       const currentPos = Array.isArray(queueData) ? queueData[0] : queueData;
       const currentRadius = Array.isArray(queueData) ? queueData[1] : 0;
 
-      if (currentRadius >= radiusLimit) continue;
-
       for (let dx = -1; dx <= 1; dx++) {
         for (let dy = -1; dy <= 1; dy++) {
           for (let dz = -1; dz <= 1; dz++) {
@@ -686,16 +723,8 @@ class HighlightManager {
 
             if (!this.isValidLocation(nextPos, dimId)) continue;
 
-            const dist = Math.max(
-              Math.abs(nextPos.x - session.origin.x),
-              Math.abs(nextPos.y - session.origin.y),
-              Math.abs(nextPos.z - session.origin.z),
-            );
-
-            if (dist > radiusLimit) continue;
-
             const nb = this.getBlockCached(session, player.dimension, nextPos);
-            if (nb && nb.typeId === session.blockType) {
+            if (nb && (session.isOre ? oreTypesMatch(nb.typeId, session.blockType) : nb.typeId === session.blockType)) {
               if (session.isLiquid) {
                 try {
                   const depth = nb.permutation.getState("liquid_depth");
@@ -709,6 +738,57 @@ class HighlightManager {
         }
       }
     }
+    if (session.blockSet.size >= limit) {
+      this.markLimitReached(player, session);
+    }
+  }
+
+  markLimitReached(player, session) {
+    if (!session || session.limitReached) return;
+    for (const locId of session.blockSet) {
+      const pos = IdToPos(locId);
+      for (const offset of CONNECTION_OFFSETS) {
+        const next = { x: pos.x + offset.x, y: pos.y + offset.y, z: pos.z + offset.z };
+        const nextId = GetLocId(next);
+        if (session.blockSet.has(nextId)) continue;
+        const block = this.getBlockCached(session, player.dimension, next);
+        if (!block) continue;
+        const matches = session.isOre
+          ? oreTypesMatch(block.typeId, session.blockType)
+          : block.typeId === session.blockType;
+        if (!matches) continue;
+        session.limitReached = true;
+        session.limitBlinkTick = 0;
+        try {
+          player.playSound("random.anvil_break");
+        } catch {}
+        const entity = this.spawnOutline(player, next, new Set(CONNECTION_OFFSETS.map((item) => item.prop)));
+        if (entity) {
+          session.limitEntity = entity;
+          session.limitEntityId = nextId;
+        }
+        return;
+      }
+    }
+  }
+
+  blinkLimitOutline(player, session) {
+    if (!session?.limitReached) return;
+    session.limitBlinkTick = (session.limitBlinkTick || 0) + 1;
+    if (session.limitBlinkTick > 100) {
+      if (session.limitEntity?.isValid) {
+        try {
+          session.limitEntity.remove();
+        } catch {}
+      }
+      session.limitEntity = null;
+      session.limitReached = false;
+      return;
+    }
+    if (!session.limitEntity?.isValid) return;
+    try {
+      session.limitEntity.setProperty("32k:opacity", session.limitBlinkTick % 20 < 10 ? 100 : 20);
+    } catch {}
   }
 
   cleanupOrphanedHighlights() {
@@ -734,7 +814,7 @@ class HighlightManager {
     }
 
     const allEntityTypes = OUTLINE_STYLES.map((s) => s.entity);
-    for (const player of world.getAllPlayers()) {
+    for (const player of realPlayers()) {
       if (!player.isValid) continue;
       try {
         for (const typeId of allEntityTypes) {

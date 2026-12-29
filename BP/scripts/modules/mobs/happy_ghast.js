@@ -1,4 +1,5 @@
 import { system, world } from '@minecraft/server';
+import { realPlayers } from '../../core/bot.js';
 
 const BASE_FLYING_SPEED = 0.016;
 const trackedGhasts = new Set();
@@ -6,7 +7,7 @@ const trackedGhasts = new Set();
 system.runInterval(() => {
   const currentRiddenGhasts = new Set();
 
-  for (const player of world.getAllPlayers()) {
+  for (const player of realPlayers()) {
     if (!player.isValid) continue;
 
     const ridingComp = player.getComponent('minecraft:riding');

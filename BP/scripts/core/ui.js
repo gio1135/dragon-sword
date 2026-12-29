@@ -1,189 +1,112 @@
+import { system } from '@minecraft/server';
 import {
-  ActionFormData,
-  ModalFormData,
-  MessageFormData,
+  CustomForm,
+  DataDrivenScreenClosedReason,
+  ObservableBoolean,
+  ObservableNumber,
+  ObservableString,
 } from '@minecraft/server-ui';
 
+const WRITABLE = { clientWritable: true };
+const NBSP = '\u00A0';
+const SLIDER_SETTLE_TICKS = 10;
+const BUSY_RETRIES = 20;
+const BUSY_RETRY_TICKS = 10;
+
+const plain = (text) => String(text).replace(/§./g, '').replace(/\s*\n\s*/g, ' ');
+const rich = (text) => String(text).replace(/(§.) /g, `$1${NBSP}`).replace(/ (?=§)/g, NBSP);
+
+function debounce(callback) {
+  let pending;
+  return (value) => {
+    if (pending !== undefined) system.clearRun(pending);
+    pending = system.runTimeout(() => {
+      pending = undefined;
+      callback(value);
+    }, SLIDER_SETTLE_TICKS);
+  };
+}
+
+class Menu {
+  constructor(player, title) {
+    this.form = new CustomForm(player, plain(title));
+    this.values = [];
+    this.pressed = false;
+  }
+
+  header(text, options = {}) {
+    this.form.header(plain(text), options);
+    return this;
+  }
+
+  label(text) {
+    this.form.label(rich(text));
+    return this;
+  }
+
+  spacer() {
+    this.form.spacer();
+    return this;
+  }
+
+  button(text, callback, options = {}) {
+    this.form.button(plain(text), () => {
+      if (this.pressed) return;
+      this.pressed = true;
+      if (this.form.isShowing()) this.form.close();
+      if (callback) system.run(callback);
+    }, options);
+    return this;
+  }
+
+  toggle(text, value, onChange) {
+    const state = new ObservableBoolean(Boolean(value), WRITABLE);
+    if (onChange) state.subscribe((on) => onChange(Boolean(on)));
+    this.values.push(state);
+    this.form.toggle(plain(text), state);
+    return this;
+  }
+
+  textField(text, value) {
+    const state = new ObservableString(String(value ?? ''), WRITABLE);
+    this.values.push(state);
+    this.form.textField(plain(text), state);
+    return this;
+  }
+
+  slider(text, value, min, max, onChange) {
+    const state = new ObservableNumber(value, WRITABLE);
+    if (onChange) state.subscribe(debounce((number) => onChange(Math.round(Number(number)))));
+    this.values.push(state);
+    this.form.slider(plain(text), state, min, max, { step: 1 });
+    return this;
+  }
+
+  submit(callback, text = 'Save') {
+    this.form.spacer();
+    return this.button(text, () => callback(...this.values.map((state) => state.getData())));
+  }
+
+  back(callback) {
+    this.form.spacer();
+    return this.button('Back', callback);
+  }
+
+  async show() {
+    this.form.closeButton();
+    try {
+      for (let attempt = 0; attempt < BUSY_RETRIES; attempt++) {
+        const reason = await this.form.show();
+        if (reason !== DataDrivenScreenClosedReason.UserBusy) break;
+        await system.waitTicks(BUSY_RETRY_TICKS);
+      }
+    } catch (error) {
+      if (error?.name !== 'PlayerLeftError') console.warn(`[Dragon sword] menu: ${error}`);
+    }
+    return this.pressed;
+  }
+}
+
 export const UI = {
-  action(title, body = '') {
-    return this.createMenu(title, body);
-  },
-
-  createMenu(title, body = '') {
-    const form = new ActionFormData();
-    form.title(title);
-    form.body(body);
-
-    const wrapper = {
-      callbacks: [],
-      backCallback: null,
-
-      addButton(text, arg2, arg3) {
-        let iconPath = undefined;
-        let callback = undefined;
-
-        if (typeof arg2 === 'function') {
-          callback = arg2;
-        } else if (typeof arg2 === 'string') {
-          iconPath = arg2;
-          if (typeof arg3 === 'function') {
-            callback = arg3;
-          }
-        }
-
-        if (iconPath) {
-          form.button(text, iconPath);
-        } else {
-          form.button(text);
-        }
-
-        this.callbacks.push(callback);
-        return this;
-      },
-
-      button(text, callback) {
-        return this.addButton(text, callback);
-      },
-
-      body(text) {
-        form.body(text);
-        return this;
-      },
-
-      back(callback) {
-        this.backCallback = callback;
-        return this;
-      },
-
-      async show(player) {
-        const response = await form.show(player);
-
-        if (response.canceled) {
-          if (this.backCallback) {
-            this.backCallback();
-            return response;
-          }
-          return response;
-        }
-
-        if (response.selection === undefined) return response;
-
-        const cb = this.callbacks[response.selection];
-        if (cb) cb();
-
-        return response;
-      },
-
-      raw() {
-        return form;
-      },
-    };
-    return wrapper;
-  },
-
-  modal(title) {
-    return this.createForm(title);
-  },
-
-  createForm(title) {
-    const form = new ModalFormData();
-    form.title(title);
-
-    const wrapper = {
-      _submitCallback: null,
-
-      toggle(label, defaultValue) {
-        if (defaultValue !== undefined) {
-          form.toggle(label, { defaultValue: defaultValue });
-        } else {
-          form.toggle(label);
-        }
-        return this;
-      },
-
-      textField(label, placeholder, defaultValue) {
-        if (defaultValue !== undefined) {
-          form.textField(label, placeholder, { defaultValue: defaultValue });
-        } else {
-          form.textField(label, placeholder);
-        }
-        return this;
-      },
-
-      dropdown(label, options, defaultValueIndex) {
-        if (defaultValueIndex !== undefined) {
-          form.dropdown(label, options, {
-            defaultValueIndex: defaultValueIndex,
-          });
-        } else {
-          form.dropdown(label, options);
-        }
-        return this;
-      },
-
-      slider(label, min, max, step, defaultValue) {
-        const options = {};
-        if (step !== undefined && step !== null) options.valueStep = step;
-        if (defaultValue !== undefined && defaultValue !== null)
-          options.defaultValue = defaultValue;
-
-        if (Object.keys(options).length > 0) {
-          form.slider(label, min, max, options);
-        } else {
-          form.slider(label, min, max);
-        }
-        return this;
-      },
-
-      submit(callback) {
-        this._submitCallback = callback;
-        return this;
-      },
-
-      async show(player) {
-        const response = await form.show(player);
-        if (this._submitCallback) {
-          this._submitCallback(response);
-        }
-        return response;
-      },
-    };
-    return wrapper;
-  },
-
-  message(title, body, confirmText, cancelText) {
-    return this.createConfirmation(title, body, confirmText, cancelText);
-  },
-
-  createConfirmation(title, body) {
-    const form = new MessageFormData();
-    form.title(title);
-    form.body(body);
-
-    const wrapper = {
-      callbacks: [],
-      buttonLabels: [],
-
-      button(text, callback) {
-        this.buttonLabels.push(text);
-        this.callbacks.push(callback);
-        return this;
-      },
-
-      async show(player) {
-        if (this.buttonLabels.length > 0) form.button1(this.buttonLabels[0]);
-        if (this.buttonLabels.length > 1) form.button2(this.buttonLabels[1]);
-
-        const response = await form.show(player);
-        if (response.canceled || response.selection === undefined)
-          return response;
-
-        const cb = this.callbacks[response.selection];
-        if (cb) cb();
-
-        return response;
-      },
-    };
-    return wrapper;
-  },
+  menu: (player, title) => new Menu(player, title),
 };

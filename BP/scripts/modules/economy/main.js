@@ -1,4 +1,5 @@
 ﻿import { world, system } from '@minecraft/server';
+import { realPlayers } from '../../core/bot.js';
 
 const FISHING_RADIUS_SQR = 225; // 15^2
 const activeClaims = new Map(); // map of playerId to { x, y, z, dimensionId }
@@ -18,7 +19,7 @@ world.afterEvents.playerInteractWithBlock.subscribe((ev) => {
 });
 
 system.runInterval(() => {
-    for (const player of world.getAllPlayers()) {
+    for (const player of realPlayers()) {
         const claim = activeClaims.get(player.id);
         if (claim) {
             if (player.dimension.id !== claim.dimensionId) {
