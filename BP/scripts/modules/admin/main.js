@@ -34,21 +34,27 @@ system.afterEvents.scriptEventReceive.subscribe(
 );
 system.run(syncAdminUI);
 
-const answered = new Set();
+const PROBE_TICKS = 10;
+const PROBE_ATTEMPTS = 20;
+const present = new Set();
 system.afterEvents.scriptEventReceive.subscribe(
   ({ id, message }) => {
-    if (id === '32k:admin_opened') answered.add(message);
+    if (id === '32k:admin_opened') present.add(message);
   },
   { namespaces: ['32k'] },
 );
 
-function openPack(player, name, event) {
-  answered.delete(event);
-  player.runCommand(`scriptevent ${event}`);
-  system.runTimeout(() => {
-    if (!answered.has(event) && player.isValid) player.sendMessage(`§c${name} is not active in this world`);
-  }, 20);
+function findPacks() {
+  for (const [, event] of PACKS) {
+    if (!present.has(event)) system.sendScriptEvent(event, '');
+  }
 }
+
+let probes = 0;
+const probing = system.runInterval(() => {
+  if (probes++ >= PROBE_ATTEMPTS || present.size === PACKS.length) return system.clearRun(probing);
+  findPacks();
+}, PROBE_TICKS);
 
 function openFeatureTogglesUI(player) {
   const flags = FeatureFlags.getFlags();
@@ -152,10 +158,11 @@ function openAdminMenu(player) {
     .button('Feature toggles', () => openFeatureTogglesUI(player))
     .button('Purge legacy structures', () => purgeLegacyStructures(player));
 
-  menu.header('Packs');
-  for (const [name, event] of PACKS) {
-    const options = name === 'Holobuild' ? { visible: holobuildVisible } : {};
-    menu.button(name, () => openPack(player, name, event), options);
+  const packs = PACKS.filter(([, event]) => present.has(event));
+  const optionsOf = (name) => (name === 'Holobuild' ? { visible: holobuildVisible } : {});
+  if (packs.length) menu.header('Packs', packs.length === 1 ? optionsOf(packs[0][0]) : {});
+  for (const [name, event] of packs) {
+    menu.button(name, () => player.runCommand(`scriptevent ${event}`), optionsOf(name));
   }
   menu.show();
 }

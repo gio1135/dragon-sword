@@ -34,8 +34,8 @@ class Menu {
     this.pressed = false;
   }
 
-  header(text) {
-    this.form.header(plain(text));
+  header(text, options = {}) {
+    this.form.header(plain(text), options);
     return this;
   }
 
