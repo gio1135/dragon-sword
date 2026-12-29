@@ -1,4 +1,5 @@
 import { system, world } from '@minecraft/server';
+import { ObservableBoolean } from '@minecraft/server-ui';
 import { DS } from '../../core/ds.js';
 import { DimensionLock } from '../dimension_lock/main.js';
 import { ServerLock } from './server_lock.js';
@@ -6,6 +7,16 @@ import { ServerLock } from './server_lock.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
 import { openOfflineTridentKillerMenu } from '../offline_trident_killer/main.js';
 import { MODULES } from '../../core/generated_registry.js';
+
+const PACKS = [
+  ['Bedrock advancements', '32k:open_advancements_admin'],
+  ['Bedrock statistics', '32k:open_statistics_admin'],
+  ['Dynamic lights', '32k:open_dynamic_lights_admin'],
+  ['Holobuild', '32k:open_holobuild_admin'],
+  ['Jade', '32k:open_jade_admin'],
+  ['Nether boss', '32k:open_nether_boss_admin'],
+  ['Villager news', '32k:open_vn'],
+];
 
 function syncAdminUI() {
   try {
@@ -23,67 +34,52 @@ system.afterEvents.scriptEventReceive.subscribe(
 );
 system.run(syncAdminUI);
 
-async function openFeatureTogglesUI(player) {
+const answered = new Set();
+system.afterEvents.scriptEventReceive.subscribe(
+  ({ id, message }) => {
+    if (id === '32k:admin_opened') answered.add(message);
+  },
+  { namespaces: ['32k'] },
+);
+
+function openPack(player, name, event) {
+  answered.delete(event);
+  player.runCommand(`scriptevent ${event}`);
+  system.runTimeout(() => {
+    if (!answered.has(event) && player.isValid) player.sendMessage(`§c${name} is not active in this world`);
+  }, 20);
+}
+
+function openFeatureTogglesUI(player) {
   const flags = FeatureFlags.getFlags();
-  const form = DS.ui.modal('Feature toggles');
-
-  const toggles = [];
+  const menu = DS.ui.menu(player, 'Feature toggles');
   for (const mod of MODULES) {
-    if (mod.featureToggle) {
-      form.toggle(mod.name, flags[mod.id]);
-      toggles.push(mod.id);
-    }
+    if (!mod.featureToggle) continue;
+    menu.toggle(mod.name, flags[mod.id], (on) => {
+      FeatureFlags.setEnabled(mod.id, on);
+      DS.events.emit('32k:claims_sync');
+    });
   }
-
-  const res = await form.submit().show(player);
-  if (res.canceled) {
-    DS.events.emit('32k:admin_open', { player });
-    return;
-  }
-
-  for (let i = 0; i < toggles.length; i++) {
-    FeatureFlags.setEnabled(toggles[i], res.formValues[i]);
-  }
-
-  DS.events.emit('32k:claims_sync');
-  player.sendMessage('§aFeature flags updated');
+  menu.back(() => openAdminMenu(player)).show();
 }
 
 function openDimensionManagement(player) {
-  const netherLocked = DimensionLock.isNetherLocked();
-  const endLocked = DimensionLock.isEndLocked();
-  const C = DS.config.Colors;
-
   DS.ui
-    .action('Dimension management')
-    .button(netherLocked ? 'Unlock nether' : 'Lock nether', () => {
-      const newVal = DimensionLock.toggleNether();
-      player.sendMessage(
-        newVal
-          ? `${C.Red}Nether is now locked`
-          : `${C.Green}Nether is now unlocked`,
-      );
-      system.run(() => openDimensionManagement(player));
+    .menu(player, 'Dimension management')
+    .toggle('Nether locked', DimensionLock.isNetherLocked(), (locked) => {
+      if (locked !== DimensionLock.isNetherLocked()) DimensionLock.toggleNether();
     })
-    .button(endLocked ? 'Unlock end' : 'Lock end', () => {
-      const newVal = DimensionLock.toggleEnd();
-      player.sendMessage(
-        newVal
-          ? `${C.Red}The end is now locked`
-          : `${C.Green}The end is now unlocked`,
-      );
-      system.run(() => openDimensionManagement(player));
+    .toggle('End locked', DimensionLock.isEndLocked(), (locked) => {
+      if (locked !== DimensionLock.isEndLocked()) DimensionLock.toggleEnd();
     })
-    .back(() => {
-      openAdminMenu(player);
-    })
-    .show(player);
+    .back(() => openAdminMenu(player))
+    .show();
 }
 
 function purgeLegacyStructures(player) {
   try {
     const allIds = world.structureManager.getWorldStructureIds();
-    const legacy = allIds.filter((id) => id.startsWith('slc:') || id.startsWith('ds_kits:') || id.startsWith('32k:'));
+    const legacy = allIds.filter((id) => id.startsWith('slc:') || id.startsWith('ds_kits:') || (id.startsWith('32k:') && !id.startsWith('32k:nb_')));
     if (!legacy.length) {
       player.sendMessage('§eNo legacy structures found in world database');
       return;
@@ -126,70 +122,40 @@ DS.events.on('32k:admin_open', (data) => {
 
 function openAdminMenu(player) {
   if (player.commandPermissionLevel < 1) return;
-  const serverLocked = ServerLock.isLocked();
-  const C = DS.config.Colors;
-
-  const ui = DS.ui.action('Admin menu');
+  const menu = DS.ui.menu(player, 'Admin menu');
 
   // One global switch for admin UIs across all 32k packs. Packs read
   // `32k:features.admin_ui`. Default off unless enabled here.
   let adminUiEnabled = false;
   try { adminUiEnabled = FeatureFlags.getFlags()['admin_ui'] === true; } catch { adminUiEnabled = false; }
-  ui.button(adminUiEnabled ? 'Admin UIs: ON' : 'Admin UIs: OFF', () => {
-    FeatureFlags.setEnabled('admin_ui', !adminUiEnabled);
-    syncAdminUI();
-    system.run(() => openAdminMenu(player));
-  });
+  const holobuildVisible = new ObservableBoolean(adminUiEnabled);
+  menu
+    .toggle('Admin UIs', adminUiEnabled, (on) => {
+      FeatureFlags.setEnabled('admin_ui', on);
+      syncAdminUI();
+      holobuildVisible.setData(on);
+    })
+    .toggle('Server locked', ServerLock.isLocked(), (locked) => ServerLock.setLocked(locked));
 
+  menu.header('Dragon sword');
   for (const mod of MODULES) {
     if (mod.adminUI) {
       const uis = Array.isArray(mod.adminUI) ? mod.adminUI : [mod.adminUI];
       for (const uiObj of uis) {
-        ui.button(uiObj.label, () => uiObj.method(player));
+        menu.button(uiObj.label, () => uiObj.method(player));
       }
     }
   }
+  menu
+    .button('Offline trident killer', () => openOfflineTridentKillerMenu(player))
+    .button('Dimension management', () => openDimensionManagement(player))
+    .button('Feature toggles', () => openFeatureTogglesUI(player))
+    .button('Purge legacy structures', () => purgeLegacyStructures(player));
 
-  ui.button('Offline trident killer', () => {
-    openOfflineTridentKillerMenu(player);
-  })
-    .button('Dimension management', () => {
-      openDimensionManagement(player);
-    })
-    .button('Feature toggles', () => {
-      openFeatureTogglesUI(player);
-    })
-    .button('Bedrock advancements', () => {
-      player.runCommand('scriptevent 32k:open_advancements_admin');
-    })
-    .button('Bedrock statistics', () => {
-      player.runCommand('scriptevent 32k:open_statistics_admin');
-    })
-    .button('Dynamic lights', () => {
-      player.runCommand('scriptevent 32k:open_dynamic_lights_admin');
-    });
-  if (adminUiEnabled) {
-    ui.button('Holobuild', () => {
-      player.runCommand('scriptevent 32k:open_holobuild_admin');
-    });
+  menu.header('Packs');
+  for (const [name, event] of PACKS) {
+    const options = name === 'Holobuild' ? { visible: holobuildVisible } : {};
+    menu.button(name, () => openPack(player, name, event), options);
   }
-  ui.button('Jade', () => {
-    player.runCommand('scriptevent 32k:open_jade_admin');
-  })
-    .button('Villager news settings', () => {
-      player.runCommand('scriptevent 32k:open_vn');
-    })
-    .button('Purge legacy structures', () => {
-      purgeLegacyStructures(player);
-    })
-    .button(serverLocked ? 'Unlock server' : 'Lock server', () => {
-      const newVal = ServerLock.toggle();
-      player.sendMessage(
-        newVal
-          ? `${C.Red}Server is now LOCKED`
-          : `${C.Green}Server is now UNLOCKED`,
-      );
-      system.run(() => openAdminMenu(player));
-    })
-    .show(player);
+  menu.show();
 }

@@ -50,28 +50,16 @@ export function initTridentTracker() {
   world.afterEvents.entityDie.subscribe(onEntityDie);
 }
 
-export async function openOfflineTridentKillerMenu(player) {
+export function openOfflineTridentKillerMenu(player) {
   if (!player?.isValid || player.commandPermissionLevel < 1) return;
 
-  const res = await DS.ui
-    .modal('Offline trident killer')
-    .toggle('Enable offline trident killer', isEnabled())
-    .toggle('Show extra drops in chat', isDebug())
-    .slider('Looting range (blocks)', MIN_LOOTER_RANGE, MAX_LOOTER_RANGE, 1, getLooterRange())
-    .submit()
-    .show(player);
-
-  if (res.canceled) {
-    DS.events.emit('32k:admin_open', { player });
-    return;
-  }
-
-  const [enabled, debug, range] = res.formValues;
-  world.setDynamicProperty(ENABLED_PROPERTY, Boolean(enabled));
-  world.setDynamicProperty(DEBUG_PROPERTY, Boolean(debug));
-  world.setDynamicProperty(RANGE_PROPERTY, Math.max(MIN_LOOTER_RANGE, Math.min(MAX_LOOTER_RANGE, Math.round(range))));
-  player.sendMessage(`${PREFIX} §aSettings updated`);
-  DS.events.emit('32k:admin_open', { player });
+  DS.ui
+    .menu(player, 'Offline trident killer')
+    .toggle('Enabled', isEnabled(), (on) => world.setDynamicProperty(ENABLED_PROPERTY, on))
+    .toggle('Show extra drops in chat', isDebug(), (on) => world.setDynamicProperty(DEBUG_PROPERTY, on))
+    .slider('Looting range', getLooterRange(), MIN_LOOTER_RANGE, MAX_LOOTER_RANGE, (range) => world.setDynamicProperty(RANGE_PROPERTY, range))
+    .back(() => DS.events.emit('32k:admin_open', { player }))
+    .show();
 }
 
 function isEnabled() {

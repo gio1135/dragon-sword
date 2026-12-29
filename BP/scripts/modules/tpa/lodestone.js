@@ -2,6 +2,7 @@ import { world, system, EquipmentSlot, InputPermissionCategory } from '@minecraf
 import { DS } from '../../core/ds.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
 import { DimensionLock } from '../dimension_lock/main.js';
+import { inGauntlet, isGauntlet } from '../../core/gauntlet.js';
 import { canStandAt, canSwimAt, hasHazardNearCandidate } from '../../core/safe_spot.js';
 import { ejectOthers, markMoving, mountOf, MOUNT_SIZES, remount, setParked, tryRemount } from '../../core/mounts.js';
 import { isBot, realPlayers } from '../../core/bot.js';
@@ -175,6 +176,7 @@ function tryTeleport(player, itemStack) {
   const targetY = parseInt(match[2], 10);
   const targetZ = parseInt(match[3], 10);
   const targetDimId = match[4] || player.dimension.id;
+  const name = itemStack.nameTag;
 
   system.run(() => {
     if (!player.isValid) return;
@@ -197,6 +199,11 @@ function tryTeleport(player, itemStack) {
     if (recentTeleports.has(playerId)) {
       const waitSec = Math.max(1, Math.ceil((recentTeleports.get(playerId) - now) / 1000));
       notifyPlayer(player, `§eWait ${waitSec}s before teleporting again`, 'note.bass', 1000);
+      return;
+    }
+
+    if (inGauntlet(player) || isGauntlet(targetDimId)) {
+      notifyPlayer(player, '§cLodestones do not work here');
       return;
     }
 
@@ -228,7 +235,7 @@ function tryTeleport(player, itemStack) {
     const mount = mountOf(player);
     if (mount) setParked(mount, true);
     fadeScreen(player, BLACKOUT_TICKS / 20, FADE_HOLD_SECONDS);
-    player.sendMessage('§eTeleporting in 5 seconds');
+    player.sendMessage(name ? `§eTeleporting to §r§f${name}§r§e in 5 seconds` : '§eTeleporting in 5 seconds');
   });
 
   return true;

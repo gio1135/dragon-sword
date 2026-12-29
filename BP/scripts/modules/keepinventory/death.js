@@ -13,6 +13,7 @@ import {
   getSetting,
 } from './config.js';
 import { isBot } from '../../core/bot.js';
+import { inGauntlet } from '../../core/gauntlet.js';
 
 const JADE_MARKER_NAME = '§r§0§w§r';
 const JADE_BACKUP_PROPERTY = 'jawa:mirrorBackup';
@@ -279,6 +280,7 @@ world.afterEvents.entityDie.subscribe(
 );
 
 function onPlayerDeath(player) {
+  if (inGauntlet(player)) return;
   let mode;
   try {
     mode = String(player.getGameMode()).toLowerCase();

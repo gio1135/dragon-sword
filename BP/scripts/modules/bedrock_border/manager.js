@@ -11,6 +11,7 @@ import { DS } from '../../core/ds.js';
 import { BorderBlockManager } from './physical_border.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
 import { realPlayers } from '../../core/bot.js';
+import { inGauntlet } from '../../core/gauntlet.js';
 
 class WorldBorderManagerClass {
   constructor() {
@@ -98,6 +99,7 @@ class WorldBorderManagerClass {
       if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.WORLD_BORDER)) return;
 
       for (const player of realPlayers()) {
+        if (inGauntlet(player)) continue;
         const dimKey = getDimensionKey(player.dimension.id);
         if (!this.config[dimKey].enabled) continue;
         this.checkPlayerPosition(player);
@@ -110,6 +112,7 @@ class WorldBorderManagerClass {
       if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.WORLD_BORDER)) return;
 
       for (const player of realPlayers()) {
+        if (inGauntlet(player)) continue;
         const dimKey = getDimensionKey(player.dimension.id);
         const config = this.config[dimKey];
 

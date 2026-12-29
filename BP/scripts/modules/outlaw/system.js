@@ -1,6 +1,7 @@
 import { world, system, Player, EntityDamageCause } from '@minecraft/server';
 import { ClaimManager } from '../land_claims/manager.js';
 import { FeatureFlags } from '../../core/feature_flags.js';
+import { inGauntlet } from '../../core/gauntlet.js';
 import { DS } from '../../core/ds.js';
 import { isBot, realPlayers } from '../../core/bot.js';
 
@@ -12,10 +13,8 @@ export function initOutlawSystem() {
     const player = payload.player;
 
     if (targetData.outlawStatus && targetData.outlawStatus.stage > 0) {
-      payload.body += `\n§cOutlaw: §f${targetData.outlawStatus.stage} stars (${targetData.outlawStatus.timeRemaining}m)`;
-
       payload.buttons.push({
-        text: 'Remove 1 Star',
+        text: `Remove 1 of ${targetData.outlawStatus.stage} outlaw stars`,
         action: (uiCtx) => {
           targetData.outlawStatus.stage--;
           if (targetData.outlawStatus.stage <= 0) {
@@ -48,6 +47,7 @@ export function initOutlawSystem() {
   });
   world.afterEvents.entityDie.subscribe(function (data) {
     if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.OUTLAW)) return;
+    if (inGauntlet(data.deadEntity)) return;
 
     if (
       data.damageSource.damagingEntity instanceof Player &&
