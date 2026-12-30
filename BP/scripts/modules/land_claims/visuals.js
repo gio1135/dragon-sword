@@ -71,14 +71,14 @@ system.runInterval(() => {
 
     if (player.hasTag('debug_claims')) claimShovelOut = true;
 
-    if (!claimShovelOut && !playerData.showClaimParticles) continue;
+    if (!claimShovelOut && !playerData.showClaimBorders) continue;
 
     const resizing = getSession(player)?.claim;
     ClaimManager.runInAllClaims((claim) => {
       if (!claim || !claim.start || !claim.end || claim === resizing) return;
       if (!isClaimNear(claim, pLoc)) return;
 
-      showClaimParticles(player, claim, claimShovelOut);
+      showClaimBorders(player, claim, claimShovelOut);
     });
   }
 }, OUTLINE_TICKS);
@@ -89,7 +89,7 @@ function isClaimNear(claim, pLoc) {
   return Math.hypot(dx, dz) <= OUTLINE_RANGE;
 }
 
-function showClaimParticles(player, claim, claimShovelOut) {
+function showClaimBorders(player, claim, claimShovelOut) {
   const isOwner = claim.getOwnerData(ClaimManager.database)?.id === player.id;
   const canEnter = claim.hasPermission(
     PermissionTypes.ENTER_CLAIM,
@@ -100,7 +100,7 @@ function showClaimParticles(player, claim, claimShovelOut) {
   const playerData = ClaimManager.getOrCreatePlayer(player);
   let shouldRender = false;
   const debug = player.hasTag('debug_claims');
-  const prefersOn = playerData && playerData.showClaimParticles;
+  const prefersOn = playerData && playerData.showClaimBorders;
 
   if (debug) {
     shouldRender = true;

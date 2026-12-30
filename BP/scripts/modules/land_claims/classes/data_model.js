@@ -314,7 +314,7 @@ export class PlayerData {
     this.viewingClaim = false;
     this.lastClaimBlockPayment = Date.now();
     this.playtimeTicks = 0;
-    this.showClaimParticles = false;
+    this.showClaimBorders = true;
   }
 
   removeClaim(claim) {
@@ -348,7 +348,7 @@ export class PlayerData {
     pd.lastClaimBlockPayment =
       data.lastClaimBlockPayment ?? data._lastClaimBlockPayment ?? Date.now();
     pd.playtimeTicks = data.playtimeTicks ?? data._playtimeTicks ?? 0;
-    pd.showClaimParticles = data.showClaimParticles ?? data._showClaimParticles ?? false;
+    pd.showClaimBorders = data.showClaimBorders ?? true;
 
     return pd;
   }

@@ -40,12 +40,10 @@ class ClaimManagerClass {
   }
 
   serializeClaimsForSync() {
-    if (!FeatureFlags.isEnabled(FeatureFlags.FEATURES.LAND_CLAIMS)) {
-      return '[]';
-    }
+    const enabled = FeatureFlags.isEnabled(FeatureFlags.FEATURES.LAND_CLAIMS);
     const owners = [];
     for (const pd of this.database) {
-      if (!pd || !Array.isArray(pd.claims) || pd.claims.length === 0) continue;
+      if (!pd?.id) continue;
       const ownerPerms = {};
       for (const pp of pd.playerPermissionsList || []) {
         if (!pp?.id) continue;
@@ -55,7 +53,7 @@ class ClaimManagerClass {
         };
       }
       const claims = [];
-      for (const c of pd.claims) {
+      for (const c of (enabled && pd.claims) || []) {
         if (!c || !c.start || !c.end) continue;
         const cp = {};
         for (const pp of c.playerPermissionsList || []) {
@@ -73,14 +71,7 @@ class ClaimManagerClass {
           pl: cp,
         });
       }
-      if (claims.length > 0) {
-        owners.push({
-          id: pd.id,
-          n: pd.name,
-          pl: ownerPerms,
-          c: claims,
-        });
-      }
+      owners.push(claims.length ? { id: pd.id, n: pd.name, pl: ownerPerms, c: claims } : { id: pd.id, n: pd.name, c: [] });
     }
     return JSON.stringify(owners);
   }

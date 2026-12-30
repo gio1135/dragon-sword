@@ -29,8 +29,8 @@ export class ClaimUI {
       menu.button(claimLabel(claim), () => this.openClaimDetails(player, claim, targetData));
     }
 
-    menu.spacer().toggle('Show other players\' claim particles', pd.showClaimParticles, (on) => {
-      pd.showClaimParticles = on;
+    menu.spacer().toggle('Show claim borders', pd.showClaimBorders, (on) => {
+      pd.showClaimBorders = on;
       ClaimManager.save();
     });
 
@@ -71,11 +71,11 @@ export class ClaimUI {
     DS.ui
       .menu(player, 'Config')
       .textField('Claim name', claim.name)
-      .toggle('Show particles to others', claim.particlesEnabled)
+      .toggle('Show borders to others', claim.particlesEnabled)
       .toggle('Show title to others', claim.showTitle)
-      .submit((newName, showParticles, showTitle) => {
+      .submit((newName, showBorders, showTitle) => {
         if (newName.trim() !== '') claim.name = newName;
-        claim.particlesEnabled = showParticles;
+        claim.particlesEnabled = showBorders;
         claim.showTitle = showTitle;
         ClaimManager.save();
         player.sendMessage('§aConfig updated');
@@ -311,8 +311,8 @@ export class ClaimUI {
     DS.ui
       .menu(player, 'Name your claim')
       .textField('Claim name')
-      .toggle('Particles', true)
-      .submit((name, particles) => {
+      .toggle('Show borders to others', true)
+      .submit((name, showBorders) => {
         const problem = findProblem(player, start, end);
         if (problem) {
           player.sendMessage(problem);
@@ -320,7 +320,7 @@ export class ClaimUI {
         }
 
         const claim = new Claim(name.trim() ? name : `${player.name}'s Claim`, start, end);
-        claim.particlesEnabled = particles;
+        claim.particlesEnabled = showBorders;
         const pd = ClaimManager.getOrCreatePlayer(player);
         pd.claims.push(claim);
         ClaimManager.rebuildCache();
